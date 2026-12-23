@@ -1,0 +1,45 @@
+{
+  "name": "nexora-cloud-pos",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Nexora Cloud POS Suite — Enterprise Cloud-Based POS & Business Management Platform",
+  "packageManager": "pnpm@10.6.5",
+  "engines": {
+    "node": ">=20.18.0"
+  },
+  "scripts": {
+    "build": "pnpm -r --workspace-concurrency=1 build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint .",
+    "test": "pnpm test:packages && pnpm --filter @nexora/api test",
+    "test:packages": "vitest run",
+    "test:api": "pnpm --filter @nexora/api test",
+    "test:e2e": "playwright test",
+    "dev:api": "pnpm --filter @nexora/api dev",
+    "dev:pos": "pnpm --filter @nexora/pos-web dev",
+    "dev:admin": "pnpm --filter @nexora/super-admin dev",
+    "dev:demo": "pnpm --filter @nexora/demo-portal dev",
+    "db:generate": "pnpm --filter @nexora/db-control generate && pnpm --filter @nexora/db-tenant generate",
+    "db:migrate": "pnpm --filter @nexora/db-control migrate:deploy && pnpm --filter @nexora/db-tenant migrate:deploy",
+    "db:seed": "pnpm --filter @nexora/db-control seed && pnpm --filter @nexora/db-tenant seed"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "esbuild",
+      "prisma"
+    ]
+  },
+  "devDependencies": {
+    "@eslint/js": "9.22.0",
+    "@playwright/test": "1.51.1",
+    "@types/node": "22.13.10",
+    "eslint": "9.22.0",
+    "globals": "16.0.0",
+    "prettier": "3.5.3",
+    "typescript": "5.7.3",
+    "typescript-eslint": "8.26.1",
+    "vitest": "3.0.9"
+  }
+}

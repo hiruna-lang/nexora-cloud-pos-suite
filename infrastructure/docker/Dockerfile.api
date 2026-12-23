@@ -1,0 +1,25 @@
+FROM node:22-alpine AS base
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+RUN corepack enable && corepack prepare pnpm@10.6.5 --activate
+WORKDIR /app
+
+FROM base AS builder
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.base.json .npmrc ./
+COPY packages ./packages
+COPY database ./database
+COPY apps/api ./apps/api
+RUN pnpm install --frozen-lockfile || pnpm install
+RUN pnpm --filter @nexora/db-control build \
+ && pnpm --filter @nexora/db-tenant build \
+ && pnpm --filter "./packages/*" build \
+ && pnpm --filter @nexora/api build
+
+FROM node:22-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+RUN addgroup -S nexora && adduser -S nexora -G nexora
+COPY --from=builder --chown=nexora:nexora /app /app
+USER nexora
+EXPOSE 4000
+CMD ["node", "apps/api/dist/main.js"]

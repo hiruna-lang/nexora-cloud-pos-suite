@@ -1,0 +1,450 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("CONTROL_DATABASE_URL")
+}
+
+enum ProductReadiness {
+  PLANNED
+  IN_DEVELOPMENT
+  TESTING
+  AVAILABLE
+}
+
+enum TenantEnvironment {
+  PRODUCTION
+  DEMO
+  HEALTHCARE
+}
+
+enum ClientStatus {
+  PROSPECT
+  TRIAL
+  DEVELOPMENT
+  TESTING
+  ACTIVE
+  RENEWAL_DUE
+  GRACE_PERIOD
+  SUSPENDED
+  CANCELLED
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  RENEWAL_DUE
+  GRACE_PERIOD
+  SUSPENDED
+  CANCELLED
+}
+
+enum NexoraInvoiceStatus {
+  DRAFT
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  VOIDED
+}
+
+enum DemoAccountStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+  CONVERTED
+}
+
+enum DeploymentStatus {
+  QUEUED
+  PROVISIONING_DB
+  MIGRATING
+  HEALTH_CHECKING
+  ACTIVE
+  FAILED
+  ROLLED_BACK
+}
+
+enum BackupStatus {
+  RUNNING
+  VERIFIED
+  FAILED
+}
+
+enum SupportTicketStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING_CLIENT
+  RESOLVED
+  CLOSED
+}
+
+enum SupportAccessLevel {
+  READ_ONLY
+  LIMITED_WRITE
+}
+
+model ProductEdition {
+  id                         String           @id @default(uuid())
+  code                       String           @unique
+  displayOrder               Int              @unique
+  name                       String
+  category                   String
+  shortDescription           String
+  defaultModules             String[]
+  readinessStatus            ProductReadiness @default(PLANNED)
+  demoPublished              Boolean          @default(false)
+  requiresHealthcareBoundary Boolean          @default(false)
+  setupFeeMinor              BigInt           @default(0)
+  annualFeeMinor             BigInt           @default(0)
+  supportedVersion           String           @default("0.1.0")
+  createdAt                  DateTime         @default(now())
+  updatedAt                  DateTime         @updatedAt
+
+  clients      Client[]
+  demoAccounts DemoAccount[]
+  releases     SoftwareRelease[]
+
+  @@index([readinessStatus, demoPublished])
+  @@map("product_editions")
+}
+
+model Client {
+  id                   String            @id @default(uuid())
+  referenceCode        String            @unique
+  businessName         String
+  businessCategory     String
+  registrationNumber   String?
+  contactName          String
+  contactEmail         String
+  contactPhone         String
+  address              String
+  productEditionId     String
+  productEdition       ProductEdition    @relation(fields: [productEditionId], references: [id])
+  environment          TenantEnvironment @default(PRODUCTION)
+  subdomain            String            @unique
+  databaseRef          String            @unique
+  encryptedDbUri       String
+  enabledModules       String[]
+  branchLimit          Int               @default(1)
+  terminalLimit        Int               @default(2)
+  userLimit            Int               @default(10)
+  hardwareNotes        String?
+  softwareVersion      String            @default("0.1.0")
+  status               ClientStatus      @default(DEVELOPMENT)
+  currencyCode         String            @default("LKR")
+  timezone             String            @default("Asia/Colombo")
+  installedAt          DateTime?
+  renewalDate          DateTime?
+  onboardingStep       Int               @default(1)
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  subscriptions        Subscription[]
+  contracts            Contract[]
+  invoices             NexoraInvoice[]
+  deployments          Deployment[]
+  backups              BackupJob[]
+  supportTickets       SupportTicket[]
+  supportAccessGrants  SupportAccessGrant[]
+
+  @@index([status, productEditionId])
+  @@index([renewalDate])
+  @@map("clients")
+}
+
+model Lead {
+  id                 String   @id @default(uuid())
+  businessName       String
+  contactName        String
+  contactEmail       String
+  contactPhone       String
+  productEditionCode String
+  source             String   @default("DEMO_PORTAL")
+  marketingOptIn     Boolean  @default(false)
+  consentAcceptedAt  DateTime
+  status             String   @default("NEW")
+  notes              String?
+  convertedClientId  String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([status, createdAt])
+  @@map("leads")
+}
+
+model Subscription {
+  id                   String             @id @default(uuid())
+  clientId             String
+  client               Client             @relation(fields: [clientId], references: [id])
+  planName             String
+  setupFeeMinor        BigInt             @default(0)
+  annualHostingMinor   BigInt             @default(0)
+  annualMaintMinor     BigInt             @default(0)
+  customisationMinor   BigInt             @default(0)
+  hardwareMinor        BigInt             @default(0)
+  currencyCode         String             @default("LKR")
+  startDate            DateTime
+  expiryDate           DateTime
+  renewalDate          DateTime
+  gracePeriodDays      Int                @default(14)
+  status               SubscriptionStatus @default(ACTIVE)
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  @@index([clientId, status])
+  @@index([renewalDate])
+  @@map("subscriptions")
+}
+
+model Contract {
+  id            String   @id @default(uuid())
+  clientId      String
+  client        Client   @relation(fields: [clientId], references: [id])
+  contractRef   String   @unique
+  documentUrl   String?
+  signedAt      DateTime?
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+  termsSummary  String?
+  createdAt     DateTime @default(now())
+
+  @@index([clientId])
+  @@map("contracts")
+}
+
+model NexoraInvoice {
+  id            String              @id @default(uuid())
+  invoiceNumber String              @unique
+  clientId      String
+  client        Client              @relation(fields: [clientId], references: [id])
+  description   String
+  amountMinor   BigInt
+  paidMinor     BigInt              @default(0)
+  currencyCode  String              @default("LKR")
+  dueDate       DateTime
+  status        NexoraInvoiceStatus @default(ISSUED)
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  payments NexoraPayment[]
+
+  @@index([clientId, status])
+  @@map("nexora_invoices")
+}
+
+model NexoraPayment {
+  id            String        @id @default(uuid())
+  invoiceId     String
+  invoice       NexoraInvoice @relation(fields: [invoiceId], references: [id])
+  amountMinor   BigInt
+  method        String
+  referenceNo   String?
+  receivedAt    DateTime      @default(now())
+  recordedById  String
+  createdAt     DateTime      @default(now())
+
+  @@index([invoiceId])
+  @@map("nexora_payments")
+}
+
+model DemoAccount {
+  id                 String            @id @default(uuid())
+  businessName       String
+  contactName        String
+  contactEmail       String
+  contactPhone       String
+  productEditionId   String
+  productEdition     ProductEdition    @relation(fields: [productEditionId], references: [id])
+  subdomain          String            @unique
+  databaseRef        String
+  isInstantSandbox   Boolean           @default(false)
+  enabledModules     String[]
+  inviteTokenHash    String?           @unique
+  startsAt           DateTime          @default(now())
+  expiresAt          DateTime
+  maxRecords         Int               @default(5000)
+  status             DemoAccountStatus @default(ACTIVE)
+  revokedAt          DateTime?
+  convertedClientId  String?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  @@index([status, expiresAt])
+  @@map("demo_accounts")
+}
+
+model ServerNode {
+  id                 String            @id @default(uuid())
+  hostname           String            @unique
+  ipAddress          String
+  provider           String            @default("Hostinger VPS")
+  tier               String            @default("KVM 1")
+  environment        TenantEnvironment @default(PRODUCTION)
+  cpuPercent         Float             @default(0)
+  memoryPercent      Float             @default(0)
+  storagePercent     Float             @default(0)
+  activeDbConns      Int               @default(0)
+  isHealthy          Boolean           @default(true)
+  lastHeartbeatAt    DateTime?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  deployments Deployment[]
+
+  @@map("servers")
+}
+
+model SoftwareRelease {
+  id               String         @id @default(uuid())
+  version          String         @unique
+  productEditionId String?
+  productEdition   ProductEdition? @relation(fields: [productEditionId], references: [id])
+  gitTag           String
+  releaseNotes     String
+  migrationTag     String?
+  isApproved       Boolean        @default(false)
+  approvedById     String?
+  releasedAt       DateTime?
+  createdAt        DateTime       @default(now())
+
+  @@map("software_releases")
+}
+
+model Deployment {
+  id                 String           @id @default(uuid())
+  idempotencyKey     String           @unique
+  clientId           String
+  client             Client           @relation(fields: [clientId], references: [id])
+  serverId           String?
+  server             ServerNode?      @relation(fields: [serverId], references: [id])
+  templateName       String
+  targetVersion      String
+  status             DeploymentStatus @default(QUEUED)
+  retryCount         Int              @default(0)
+  healthCheckPassed  Boolean          @default(false)
+  errorSummary       String?
+  initiatedById      String
+  completedAt        DateTime?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  @@index([clientId, status])
+  @@map("deployments")
+}
+
+model BackupJob {
+  id                String       @id @default(uuid())
+  clientId          String?
+  client            Client?      @relation(fields: [clientId], references: [id])
+  scope             String       // CONTROL_PLANE or TENANT_DB
+  storageTarget     String       // Off-server encrypted bucket path
+  isEncrypted       Boolean      @default(true)
+  checksumSha256    String?
+  sizeBytes         BigInt?
+  status            BackupStatus @default(RUNNING)
+  errorSummary      String?
+  restoreVerifiedAt DateTime?
+  startedAt         DateTime     @default(now())
+  completedAt       DateTime?
+
+  @@index([status, startedAt])
+  @@index([clientId, startedAt])
+  @@map("backup_jobs")
+}
+
+model SupportTicket {
+  id           String              @id @default(uuid())
+  ticketNumber String              @unique
+  clientId     String
+  client       Client              @relation(fields: [clientId], references: [id])
+  subject      String
+  description  String
+  priority     String              @default("MEDIUM")
+  status       SupportTicketStatus @default(OPEN)
+  assignedToId String?
+  resolvedAt   DateTime?
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  accessGrants SupportAccessGrant[]
+
+  @@index([clientId, status])
+  @@map("support_tickets")
+}
+
+model SupportAccessGrant {
+  id                String             @id @default(uuid())
+  clientId          String
+  client            Client             @relation(fields: [clientId], references: [id])
+  supportTicketId   String
+  supportTicket     SupportTicket      @relation(fields: [supportTicketId], references: [id])
+  engineerId        String
+  engineer          AdminUser          @relation(fields: [engineerId], references: [id])
+  reason            String
+  accessLevel       SupportAccessLevel @default(READ_ONLY)
+  clientApprovedBy  String?
+  approvedAt        DateTime?
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  createdAt         DateTime           @default(now())
+
+  @@index([clientId, engineerId, expiresAt])
+  @@map("support_access_grants")
+}
+
+model AdminUser {
+  id                String    @id @default(uuid())
+  email             String    @unique
+  fullName          String
+  role              String    @default("NEXORA_SUPER_ADMIN")
+  passwordHash      String
+  totpSecretEnc     String?
+  mfaEnabled        Boolean   @default(false)
+  isActive          Boolean   @default(true)
+  failedAttempts    Int       @default(0)
+  lockedUntil       DateTime?
+  lastLoginAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  sessions            AdminSession[]
+  auditLogs           AdminAuditLog[]
+  supportAccessGrants SupportAccessGrant[]
+
+  @@map("admin_users")
+}
+
+model AdminSession {
+  id          String    @id @default(uuid())
+  adminUserId String
+  adminUser   AdminUser @relation(fields: [adminUserId], references: [id])
+  tokenHash   String    @unique
+  mfaVerified Boolean   @default(false)
+  ipAddress   String?
+  userAgent   String?
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([adminUserId, revokedAt])
+  @@map("admin_sessions")
+}
+
+model AdminAuditLog {
+  id          String    @id @default(uuid())
+  adminUserId String?
+  adminUser   AdminUser? @relation(fields: [adminUserId], references: [id])
+  action      String
+  entityType  String
+  entityId    String?
+  metadata    Json      @default("{}")
+  ipAddress   String?
+  createdAt   DateTime  @default(now())
+
+  @@index([createdAt])
+  @@index([entityType, entityId])
+  @@map("admin_audit_logs")
+}

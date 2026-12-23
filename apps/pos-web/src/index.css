@@ -1,0 +1,16 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  /* Enforce crisp tabular numerals for all financial columns and prices */
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}

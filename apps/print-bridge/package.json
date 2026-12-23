@@ -1,0 +1,19 @@
+{
+  "name": "@nexora/print-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local loopback-only (127.0.0.1) ESC/POS thermal print bridge for Nexora Cloud POS terminals",
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@nexora/printing": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22.13.10",
+    "typescript": "5.7.3"
+  }
+}

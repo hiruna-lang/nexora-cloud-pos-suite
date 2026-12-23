@@ -1,0 +1,49 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+coverage/
+.turbo/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+
+# Logs & runtime artifacts
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Database dumps & backups
+*.sql.gz
+*.dump
+*.enc
+backups/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+
+# Playwright & test reports
+playwright-report/
+test-results/
+
+# Generated Prisma clients
+packages/prisma-control/generated/
+packages/prisma-tenant/generated/
+database/control-plane/generated/
+database/tenant-schema/generated/

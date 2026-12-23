@@ -1,0 +1,41 @@
+name: Nexora Cloud POS Suite CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.6.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma clients
+        run: pnpm db:generate
+
+      - name: Build shared packages
+        run: pnpm --filter "./packages/*" build && pnpm --filter "./database/*" build
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Strict TypeScript typecheck
+        run: pnpm typecheck
+
+      - name: Unit, Security & Concurrency Tests
+        run: pnpm test
+
+      - name: Production Builds (API + 3 Web Apps)
+        run: pnpm build
