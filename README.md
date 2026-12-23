@@ -11,7 +11,19 @@ Nexora Cloud POS Suite is a single-codebase, multi-client modular monolith suppo
 - **Database-Per-Client Isolation** with a dedicated Control-Plane PostgreSQL database, isolated Commercial Client PostgreSQL databases, an independently isolated Demo environment, and a dedicated Healthcare security boundary.
 - **Financial & Stock Integrity**: Deterministic minor-unit arithmetic (`@nexora/money`), server-side authoritative totals, PostgreSQL ACID transactions with row-level locking, immutable posted ledgers, and idempotent checkout/GRN/KOT workflows.
 - **Sri Lankan Defaults**: `LKR` currency, `Asia/Colombo` timezone display with UTC database storage, `DD/MM/YYYY` formatting, effective-dated VAT/tax rules, configurable service charges, and English/Sinhala/Tamil UTF-8 i18n readiness.
-- **Zero-Fluff Enterprise UI**: Compact dark-navy navigation, crisp white workspaces, keyboard-first cashier controls, no decorative animations.
+- **Zero-Fluff Enterprise UI**: Compact dark-navy navigation (`#0f172a`), crisp white workspaces (`#ffffff`), restrained blue accents (`#1d4ed8`), `tabular-nums` financial figures, keyboard-first cashier controls, no decorative animations.
+
+## Team Onboarding, Tech Stack & AI Agent Setup (VS Code)
+
+New teammates opening this repository in **VS Code** (with GitHub Copilot, Antigravity, Cursor, or Claude Code) get full project context automatically:
+
+- **Start Here (Humans & AI)**: [Team Onboarding, Tech Stack & UI Design System](./docs/TEAM_ONBOARDING_AND_DESIGN_SYSTEM.md) — full language/framework versions, exact Tailwind & Hex color palette, `@nexora/ui` component props, 15-edition architecture, and 4-developer Git/Prisma rules.
+- **Auto-Loaded AI Rules**:
+  - `AGENTS.md` — Antigravity / Codex / Windsurf / general AI agents
+  - `.github/copilot-instructions.md` — GitHub Copilot in VS Code
+  - `CLAUDE.md` & `.cursorrules` — Claude Code & Cursor
+- **Core Stack**: TypeScript 5.8 (`strict`), React 19, Vite 6, Tailwind CSS 3.4, `@nexora/ui`, Lucide Icons, NestJS 11, Socket.IO, Prisma 6.5, PostgreSQL 16 (Docker), Zod, Vitest, Jest, Playwright (`pnpm@10.6.5` workspaces).
+- **Color Theme Summary**: Sidebar & Primary CTA `slate-900` (`#0f172a`) • Active Nav & Secondary CTA `blue-700` (`#1d4ed8`) • Focus Ring `blue-600` (`#2563eb`) • Canvas `slate-100` (`#f1f5f9`) • Cards/Tables `white` + `border-slate-200` (`#e2e8f0`) • Status Badges `emerald` / `amber` / `red` / `blue` (`tabular-nums` on all numbers; **zero** Framer Motion or decorative animations).
 
 ## Repository Structure
 
@@ -75,6 +87,7 @@ nexora-cloud-pos/
 
 ## Key Documentation
 
+- [Team Onboarding, Tech Stack & UI Design System](./docs/TEAM_ONBOARDING_AND_DESIGN_SYSTEM.md) — **Start here for new team members**
 - [MASTER_REQUIREMENTS.md](./MASTER_REQUIREMENTS.md) — Complete authoritative project specification
 - [AGENTS.md](./AGENTS.md) — Engineering & security standards
 - [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md) — Phased execution roadmap

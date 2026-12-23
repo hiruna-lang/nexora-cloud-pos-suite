@@ -1,0 +1,14 @@
+# Cursor Rules — Nexora Cloud POS Suite
+
+Always read and strictly enforce:
+1. `AGENTS.md` (non-negotiable financial, multi-tenant, security, and verification rules)
+2. `docs/TEAM_ONBOARDING_AND_DESIGN_SYSTEM.md` (languages, architecture, official Tailwind color theme tokens, `@nexora/ui` component props, and team Git rules)
+3. `PROJECT_STATUS.md` and `MASTER_REQUIREMENTS.md`
+
+Key Quick Rules:
+- Stack: pnpm workspaces, TypeScript 5.8 (`strict: true`), React 19 + Vite 6 + Tailwind CSS 3.4 + `@nexora/ui` + `lucide-react`, NestJS 11, Prisma 6.5, PostgreSQL 16 (Docker).
+- Money: Never use JS floats for money/tax/discounts/COGS; use `@nexora/money` (`BigInt` minor units) and recalculate server-side.
+- Theme: `bg-slate-900` (`#0f172a`) sidebar & primary buttons, `bg-blue-700` (`#1d4ed8`) active nav & secondary buttons, `bg-slate-100` workspace background, `bg-white border-slate-200` cards/tables, `tabular-nums` on all financial/numeric figures, `font-mono` on SKUs/barcodes/IMEIs/ISBNs/invoices.
+- `@nexora/ui`: `<Badge tone="..." />` and `<Alert tone="..." />` use `tone` (NOT `variant`); `<Button variant="..." />` uses `variant`.
+- Strictly forbidden: Framer Motion, decorative animations, glassmorphism, neon gradients, fake buttons, mock databases, deleting posted ledger records, plaintext device passcodes, or auto-diagnosis/prescribing.
+- Always verify with `pnpm lint`, `pnpm typecheck`, `pnpm test:packages`, and `pnpm build`.
