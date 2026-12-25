@@ -2,7 +2,8 @@
 
 ## 1. Browser & Terminal Requirements
 - Supported browsers: Latest Chrome, Edge, or Firefox on desktop POS terminals, laptops, or tablets (`1024×768` minimum up to `1920×1080`).
-- Cloud connectivity indicator appears in the top header (`CLOUD CONNECTED` vs `OFFLINE`).
+- The top-header indicator reports browser network availability only; it does not confirm that the
+  Nexora API or database is healthy.
 - **Critical rule**: Never treat a sale as confirmed if the browser shows a connectivity error. Wait until the server returns an invoice number and receipt preview.
 
 ## 2. Opening & Closing a Cash Register Shift

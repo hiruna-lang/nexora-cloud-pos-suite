@@ -153,6 +153,12 @@ importers:
       '@nexora/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@nexora/validation':
+        specifier: workspace:*
+        version: link:../../packages/validation
+      '@tanstack/react-query':
+        specifier: 5.67.2
+        version: 5.67.2(react@18.3.1)
       lucide-react:
         specifier: 0.479.0
         version: 0.479.0(react@18.3.1)
@@ -162,6 +168,12 @@ importers:
       react-dom:
         specifier: 18.3.1
         version: 18.3.1(react@18.3.1)
+      react-router-dom:
+        specifier: 7.3.0
+        version: 7.3.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      zod:
+        specifier: 3.24.2
+        version: 3.24.2
     devDependencies:
       '@types/react':
         specifier: 18.3.18
@@ -451,6 +463,9 @@ importers:
       '@types/react':
         specifier: 18.3.18
         version: 18.3.18
+      '@types/react-dom':
+        specifier: 18.3.5
+        version: 18.3.5(@types/react@18.3.18)
       react:
         specifier: 18.3.1
         version: 18.3.1

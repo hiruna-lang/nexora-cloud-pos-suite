@@ -3,8 +3,8 @@ export type SupportedLocale = 'en-LK' | 'si-LK' | 'ta-LK';
 const TRANSLATIONS: Record<SupportedLocale, Record<string, string>> = {
   'en-LK': {
     signOut: 'Sign Out',
-    cloudConnected: 'CLOUD CONNECTED',
-    offlineBanner: 'OFFLINE — CHECKOUT DISABLED UNTIL RECONNECTED',
+    networkAvailable: 'NETWORK AVAILABLE',
+    offlineBanner: 'NETWORK OFFLINE — SERVER REQUESTS MAY FAIL',
     demoBanner: 'DEMO SANDBOX — WATERMARKED RECEIPTS',
     posTerminal: 'POS Terminal',
     floorPlan: 'Floor Plan & Tables',
@@ -26,8 +26,8 @@ const TRANSLATIONS: Record<SupportedLocale, Record<string, string>> = {
   },
   'si-LK': {
     signOut: 'ඉවත් වන්න',
-    cloudConnected: 'ක්ලවුඩ් සම්බන්ධයි',
-    offlineBanner: 'නොබැඳි — නැවත සම්බන්ධ වන තුරු බිල්පත් අක්‍රියයි',
+    networkAvailable: 'ජාල සම්බන්ධතාව තිබේ',
+    offlineBanner: 'ජාලය නොබැඳියි — සේවාදායක ඉල්ලීම් අසාර්ථක විය හැක',
     demoBanner: 'ආදර්ශන පද්ධතිය — වලංගු බිල්පතක් නොවේ',
     posTerminal: 'බිල්පත් පර්යන්තය',
     floorPlan: 'මේස සැලැස්ම',
@@ -49,8 +49,8 @@ const TRANSLATIONS: Record<SupportedLocale, Record<string, string>> = {
   },
   'ta-LK': {
     signOut: 'வெளியேறு',
-    cloudConnected: 'கிளவுட் இணைக்கப்பட்டது',
-    offlineBanner: 'ஆஃப்லைன் — இணைப்பு மீளும் வரை விற்பனை நிறுத்தப்பட்டது',
+    networkAvailable: 'நெட்வொர்க் இணைப்பு உள்ளது',
+    offlineBanner: 'நெட்வொர்க் ஆஃப்லைன் — சேவையகக் கோரிக்கைகள் தோல்வியடையலாம்',
     demoBanner: 'மாதிரி அமைப்பு — செல்லுபடியாகும் ரசீது அல்ல',
     posTerminal: 'விற்பனை முனையம்',
     floorPlan: 'மேசை திட்டம்',

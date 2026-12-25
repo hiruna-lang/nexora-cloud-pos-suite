@@ -1,10 +1,11 @@
 import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { SessionProvider, useSession } from './context/SessionContext';
 import { LoginPage } from './pages/LoginPage';
 import { PosTerminalPage } from './pages/PosTerminalPage';
+import { unauthorizedRouteRedirect } from './lib/navigation';
 
 const FloorPlanPage = React.lazy(() =>
   import('./pages/restaurant/FloorPlanPage').then((m) => ({ default: m.FloorPlanPage })),
@@ -163,48 +164,58 @@ function AuthenticatedRoutes(): React.JSX.Element {
     >
       <Routes>
         <Route element={<AppShell />}>
-          <Route path="/pos" element={<PosTerminalPage />} />
-          <Route path="/shifts" element={<ShiftsPage />} />
-          <Route path="/sales" element={<SalesHistoryPage />} />
-          <Route path="/products" element={<ProductsPage />} />
-          <Route path="/inventory" element={<InventoryPage />} />
-          <Route path="/purchasing" element={<PurchasingPage />} />
-          <Route path="/customers" element={<CustomersPage />} />
-          <Route path="/expenses" element={<ExpensesPage />} />
-          <Route path="/reports" element={<ReportsPage />} />
-          <Route path="/printing" element={<PrintingPage />} />
-          <Route path="/users" element={<UsersAndAuditPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="/restaurant/tables" element={<FloorPlanPage />} />
-          <Route path="/restaurant/reservations" element={<ReservationsPage />} />
-          <Route path="/restaurant/kds" element={<KdsPage />} />
-          <Route path="/restaurant/recipes" element={<RecipesPage />} />
-          <Route path="/restaurant/reports" element={<RestaurantReportsPage />} />
-          <Route path="/retail/promotions" element={<PromotionsAndLoyaltyPage />} />
-          <Route path="/retail/import" element={<BulkImportAndLabelsPage />} />
-          <Route path="/fashion/matrix" element={<FashionMatrixPage />} />
-          <Route path="/fashion/exchanges" element={<FashionExchangesPage />} />
-          <Route path="/supermarket/lane" element={<SupermarketLanePage />} />
-          <Route path="/supermarket/ops" element={<SupermarketOpsPage />} />
-          <Route path="/trade/orders" element={<TradeOrdersPage />} />
-          <Route path="/trade/accounts" element={<TradeAccountsPage />} />
-          <Route path="/mobile/devices" element={<MobileDevicesPage />} />
-          <Route path="/mobile/repairs" element={<MobileRepairsPage />} />
-          <Route path="/auto-parts/fitment" element={<AutoPartsFitmentPage />} />
-          <Route path="/bookshop/catalogue" element={<BookshopCataloguePage />} />
-          <Route path="/bookshop/consignment" element={<BookshopConsignmentPage />} />
-          <Route path="/cosmetics/ops" element={<CosmeticsOpsPage />} />
-          <Route path="/bakery/production" element={<BakeryProductionPage />} />
-          <Route path="/bakery/cakes" element={<BakeryCustomCakesPage />} />
-          <Route path="/cafe/counter" element={<CafeCounterPage />} />
-          <Route path="/salon/appointments" element={<SalonAppointmentsPage />} />
-          <Route path="/pharmacy/dispensing" element={<PharmacyDispensingPage />} />
-          <Route path="/clinic/workspace" element={<ClinicWorkspacePage />} />
+          <Route element={<RequireNavigation />}>
+            <Route path="/pos" element={<PosTerminalPage />} />
+            <Route path="/shifts" element={<ShiftsPage />} />
+            <Route path="/sales" element={<SalesHistoryPage />} />
+            <Route path="/products" element={<ProductsPage />} />
+            <Route path="/inventory" element={<InventoryPage />} />
+            <Route path="/purchasing" element={<PurchasingPage />} />
+            <Route path="/customers" element={<CustomersPage />} />
+            <Route path="/expenses" element={<ExpensesPage />} />
+            <Route path="/reports" element={<ReportsPage />} />
+            <Route path="/printing" element={<PrintingPage />} />
+            <Route path="/users" element={<UsersAndAuditPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/restaurant/tables" element={<FloorPlanPage />} />
+            <Route path="/restaurant/reservations" element={<ReservationsPage />} />
+            <Route path="/restaurant/kds" element={<KdsPage />} />
+            <Route path="/restaurant/recipes" element={<RecipesPage />} />
+            <Route path="/restaurant/reports" element={<RestaurantReportsPage />} />
+            <Route path="/retail/promotions" element={<PromotionsAndLoyaltyPage />} />
+            <Route path="/retail/import" element={<BulkImportAndLabelsPage />} />
+            <Route path="/fashion/matrix" element={<FashionMatrixPage />} />
+            <Route path="/fashion/exchanges" element={<FashionExchangesPage />} />
+            <Route path="/supermarket/lane" element={<SupermarketLanePage />} />
+            <Route path="/supermarket/ops" element={<SupermarketOpsPage />} />
+            <Route path="/trade/orders" element={<TradeOrdersPage />} />
+            <Route path="/trade/accounts" element={<TradeAccountsPage />} />
+            <Route path="/mobile/devices" element={<MobileDevicesPage />} />
+            <Route path="/mobile/repairs" element={<MobileRepairsPage />} />
+            <Route path="/auto-parts/fitment" element={<AutoPartsFitmentPage />} />
+            <Route path="/bookshop/catalogue" element={<BookshopCataloguePage />} />
+            <Route path="/bookshop/consignment" element={<BookshopConsignmentPage />} />
+            <Route path="/cosmetics/ops" element={<CosmeticsOpsPage />} />
+            <Route path="/bakery/production" element={<BakeryProductionPage />} />
+            <Route path="/bakery/cakes" element={<BakeryCustomCakesPage />} />
+            <Route path="/cafe/counter" element={<CafeCounterPage />} />
+            <Route path="/salon/appointments" element={<SalonAppointmentsPage />} />
+            <Route path="/pharmacy/dispensing" element={<PharmacyDispensingPage />} />
+            <Route path="/clinic/workspace" element={<ClinicWorkspacePage />} />
+          </Route>
           <Route path="*" element={<Navigate to={defaultRoute} replace />} />
         </Route>
       </Routes>
     </React.Suspense>
   );
+}
+
+function RequireNavigation(): React.JSX.Element {
+  const { session } = useSession();
+  const { pathname } = useLocation();
+  const redirectPath = unauthorizedRouteRedirect(session?.navigation ?? [], pathname);
+
+  return redirectPath ? <Navigate to={redirectPath} replace /> : <Outlet />;
 }
 
 export function App(): React.JSX.Element {

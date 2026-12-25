@@ -76,9 +76,22 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   Stethoscope,
 };
 
+const NAVIGATION_GROUPS = ['OPERATIONS', 'CATALOGUE', 'FINANCE', 'ADMIN'] as const;
+
+function getStoredLocale(): SupportedLocale {
+  if (typeof window === 'undefined') return 'en-LK';
+  try {
+    const storedLocale = window.localStorage.getItem('nexora.locale');
+    return storedLocale === 'si-LK' || storedLocale === 'ta-LK' ? storedLocale : 'en-LK';
+  } catch (error) {
+    console.warn('Unable to read saved display language preference.', error);
+    return 'en-LK';
+  }
+}
+
 export function AppShell(): React.JSX.Element {
   const { session, branches, activeBranch, setActiveBranchId, logout } = useSession();
-  const [locale, setLocale] = React.useState<SupportedLocale>('en-LK');
+  const [locale, setLocale] = React.useState<SupportedLocale>(getStoredLocale);
   const [isOnline, setIsOnline] = React.useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
@@ -94,13 +107,21 @@ export function AppShell(): React.JSX.Element {
     };
   }, []);
 
+  React.useEffect(() => {
+    try {
+      window.localStorage.setItem('nexora.locale', locale);
+    } catch (error) {
+      console.warn('Unable to save display language preference.', error);
+    }
+  }, [locale]);
+
   if (!session) return <></>;
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-slate-100">
+    <div className="flex h-screen w-full flex-col overflow-hidden bg-slate-100 md:flex-row">
       {/* Compact Dark Charcoal Enterprise Navigation */}
-      <aside className="w-56 shrink-0 flex flex-col bg-slate-900 text-slate-200 border-r border-slate-800">
-        <div className="px-3.5 py-3 border-b border-slate-800">
+      <aside className="flex w-full shrink-0 flex-col bg-slate-900 text-slate-200 md:h-screen md:w-56 md:border-r md:border-slate-800">
+        <div className="px-3.5 py-2.5 border-b border-slate-800 md:py-3">
           <div className="text-xs font-bold tracking-wider text-white uppercase">
             {session.tenant.businessName}
           </div>
@@ -109,29 +130,65 @@ export function AppShell(): React.JSX.Element {
           </div>
         </div>
 
-        <nav className="flex-1 overflow-y-auto py-2 px-2 space-y-0.5" aria-label="Main navigation">
-          {session.navigation.map((item) => {
-            const Icon = ICONS[item.icon] ?? Package;
+        <nav
+          className="flex max-w-full flex-row overflow-x-auto px-2 py-2 md:flex-1 md:flex-col md:overflow-x-visible md:overflow-y-auto"
+          aria-label="Main navigation"
+        >
+          {NAVIGATION_GROUPS.map((group) => {
+            const items = session.navigation.filter((item) => item.group === group);
+            if (items.length === 0) return null;
             return (
-              <NavLink
-                key={item.id}
-                to={item.path}
-                className={({ isActive }) =>
-                  `flex items-center gap-2.5 rounded px-2.5 py-2 text-xs font-medium ${
-                    isActive
-                      ? 'bg-blue-700 text-white'
-                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                  }`
-                }
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate">{translateNavLabel(locale, item.id, item.label)}</span>
-              </NavLink>
+              <div key={group} className="shrink-0 md:shrink">
+                <h2 className="hidden px-2 pb-1 pt-3 text-[10px] font-semibold tracking-wider text-slate-500 md:block">
+                  {group}
+                </h2>
+                <div className="flex flex-row gap-1 md:flex-col">
+                  {items.map((item) => {
+                    const Icon = ICONS[item.icon] ?? Package;
+                    return (
+                      <NavLink
+                        key={item.id}
+                        to={item.path}
+                        className={({ isActive }) =>
+                          `flex shrink-0 items-center gap-2.5 rounded px-2.5 py-2 text-xs font-medium md:shrink ${
+                            isActive
+                              ? 'bg-blue-700 text-white'
+                              : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                          }`
+                        }
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span className="truncate">
+                          {translateNavLabel(locale, item.id, item.label)}
+                        </span>
+                      </NavLink>
+                    );
+                  })}
+                </div>
+              </div>
             );
           })}
         </nav>
 
-        <div className="border-t border-slate-800 p-3 text-xs">
+        <div className="flex items-center justify-between gap-3 border-t border-slate-800 px-3 py-2 text-xs md:hidden">
+          <div className="min-w-0">
+            <div className="truncate font-medium text-white">{session.user.fullName}</div>
+            <div className="truncate text-[11px] text-slate-400">
+              {session.user.roles.join(', ')}
+            </div>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="shrink-0 text-slate-200 hover:bg-slate-800 hover:text-white"
+            onClick={() => void logout()}
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            {t(locale, 'signOut')}
+          </Button>
+        </div>
+
+        <div className="hidden border-t border-slate-800 p-3 text-xs md:block">
           <div className="font-medium text-white truncate">{session.user.fullName}</div>
           <div className="text-[11px] text-slate-400 truncate">
             {session.user.roles.join(', ')}
@@ -149,7 +206,7 @@ export function AppShell(): React.JSX.Element {
       </aside>
 
       {/* Primary Operational Workspace */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <header className="h-12 shrink-0 bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             {branches.length > 0 ? (
@@ -186,7 +243,7 @@ export function AppShell(): React.JSX.Element {
             {!isOnline ? (
               <Badge tone="danger">{t(locale, 'offlineBanner')}</Badge>
             ) : (
-              <Badge tone="success">{t(locale, 'cloudConnected')}</Badge>
+              <Badge tone="success">{t(locale, 'networkAvailable')}</Badge>
             )}
           </div>
         </header>

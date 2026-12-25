@@ -1,6 +1,6 @@
 # PROJECT_STATUS.md — Nexora Cloud POS Suite
 
-**Last Updated**: 2026-12-23  
+**Last Updated**: 2026-12-25
 **Current Execution Stage**: **All 15 Commercial POS Product Editions Implemented & Verified in Isolated Dev/Test on Docker PostgreSQL 16 and Real Google Chrome** (`13` Commercial Editions in `TESTING` + `2` Healthcare Editions — Pharmacy & Clinic — Implemented in Isolated Fictional-Patient Dev Mode and `BLOCKED` from Commercial Production/Real PHI pending SLMC/NMRA/PDPA Review), plus **Universal POS Core**, **Super Admin Control Centre**, and **Public Demo Portal**.
 
 ---
@@ -64,3 +64,18 @@
 3. **Physical POS Hardware Matrix**: Validate 58mm/80mm USB/LAN ESC/POS receipt printers, kitchen printers, cash drawers, barcode label printers, HID barcode scanners, and weighing scales via `apps/print-bridge`.
 4. **Sri Lankan Payment Gateway & Notification Providers**: Integrate and webhook-verify approved Card/LankaQR merchant providers and opt-in SMS/SMTP services (until then, external card/QR payments remain transparently recorded as `MANUAL_EXTERNAL`).
 5. **Healthcare Clinical, Pharmacy & PDPA Sign-Off**: Complete all sign-offs in `docs/requirements/HEALTHCARE_CLINICAL_QUESTIONNAIRE.md` before accepting any real patient record in Pharmacy POS or Clinic & Dispensary Management.
+
+---
+
+## 5. Kaveen / D Workstream — Customer Experience Increment (2026-12-25)
+
+| Area | Evidence in this increment | Status / remaining gate |
+| --- | --- | --- |
+| Demo Portal catalogue and discovery | API schema validation, server-backed readiness/publication gates, retryable API outage state with no catalogue fallback, search/category filters, API-backed edition details, listed-feature comparison, and a needs questionnaire limited to API-listed categories/features | `TESTING` — 12 focused portal browser tests passed. Approved plans/prices and compatibility/module rules are not exposed; questionnaire results are explicitly not compatibility recommendations |
+| Private trial request and invite flow | Shared Zod request contract, 1/7/14/custom-day duration selection, inline validation, consent, pending/error/receipt states, invitation expiry display, configured-origin URL validation, healthcare restrictions; network failures show an unknown outcome and block immediate resubmission | `TESTING` — local API health/catalog and localhost CORS passed; an approved test-only local request returned `201` and was recorded once. Public lead API still has no idempotency/deduplication contract; appointment requests, invitation renewal links, and provisioning remain unimplemented or separately owned |
+| Customer help and plan information | Searchable help for trial requests/expiry, privacy boundaries, shortcuts, printer setup, conversion, and support; portal guide and role manuals remain available | `TESTING` — cross-edition training, customer-facing onboarding/conversion/support workflows, approved plan catalogue, and safe public service-status API remain unavailable |
+| POS responsive shell and locale preference | Mobile horizontal navigation with logout retained; saved locale preference; shared modal keyboard focus management | `TESTING` — full POS route-by-route responsive, accessibility, localization and receipt-preview audit remains outstanding |
+| Browser acceptance | Deterministic Playwright suite passed `12/12`: API catalogue/discovery/outage, detail/feature comparison, questionnaire boundaries, searchable help, trial validation/error/unknown outcomes, unsafe and expired invitations, dialog focus, and 375px portal layout | `TESTING` — D09 checkout/returns/inventory, role/config variations, mobile POS, and full recovery matrix remain outstanding; mocked portal coverage is not production API or manual accessibility certification |
+| D01–D10 assignment acceptance | Requirement-by-requirement review recorded in [docs/UI_UX_AUDIT.md](./docs/UI_UX_AUDIT.md) | `IN_PROGRESS` — portal D01–D05 and POS D07 have new UI improvements, but plans/prices, appointment/idempotency, isolated fixtures/reset, status API, full POS audit/workflows, broad browser matrix, and reviewed SI/TA content remain contract- or owner-dependent |
+
+Detailed evidence and unresolved D-scope integrations are recorded in [docs/UI_UX_AUDIT.md](./docs/UI_UX_AUDIT.md). Customer-facing instructions are in [docs/DEMO_PORTAL_CUSTOMER_GUIDE.md](./docs/DEMO_PORTAL_CUSTOMER_GUIDE.md). This increment is not a product-release or production-readiness certification.

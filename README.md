@@ -53,7 +53,7 @@ nexora-cloud-pos/
 
 ## Quick Start (Development)
 
-1. Copy `.env.example` to `.env` and set secure local PostgreSQL credentials and session secrets (never commit `.env`).
+1. Copy `.env.example` to `.env` and set secure local PostgreSQL credentials and session secrets (never commit `.env`). If ports `5432` or `5433` are already in use, choose unused loopback ports in `CONTROL_DB_PORT` and `TENANT_DB_PORT` and update the corresponding database URLs to match.
 2. Start the isolated Docker PostgreSQL 16 databases (`postgres-control` on `127.0.0.1:5432`, `postgres-tenant` on `127.0.0.1:5433`):
    ```bash
    docker compose up -d postgres-control postgres-tenant

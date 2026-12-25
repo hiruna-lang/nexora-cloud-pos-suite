@@ -88,6 +88,44 @@ export function Label({ className, children, required, ...props }: LabelProps): 
   );
 }
 
+export interface SearchInputProps
+  extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'defaultValue' | 'type' | 'value'> {
+  id: string;
+  label: string;
+  value: string;
+  onClear?: () => void;
+}
+
+export const SearchInput = React.forwardRef<HTMLInputElement, SearchInputProps>(
+  ({ id, label, value, onClear, className, ...props }, ref) => (
+    <div>
+      <Label htmlFor={id}>{label}</Label>
+      <div className="flex items-center gap-2">
+        <Input
+          {...props}
+          ref={ref}
+          id={id}
+          type="search"
+          value={value}
+          className={className}
+        />
+        {onClear && value ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            aria-label={`Clear ${label}`}
+            onClick={onClear}
+          >
+            Clear
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  ),
+);
+SearchInput.displayName = 'SearchInput';
+
 export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
   tone?: 'neutral' | 'success' | 'warning' | 'danger' | 'info';
 }
@@ -220,6 +258,65 @@ export function EmptyState({
   );
 }
 
+export function ErrorState({
+  title,
+  description,
+  action,
+}: {
+  title: string;
+  description: string;
+  action?: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <Alert tone="danger" title={title}>
+      <p>{description}</p>
+      {action ? <div className="mt-3">{action}</div> : null}
+    </Alert>
+  );
+}
+
+export function Pagination({
+  page,
+  pageCount,
+  onPageChange,
+  ariaLabel = 'Pagination',
+}: {
+  page: number;
+  pageCount: number;
+  onPageChange: (page: number) => void;
+  ariaLabel?: string;
+}): React.JSX.Element | null {
+  if (!Number.isInteger(pageCount) || pageCount < 2) return null;
+  const currentPage = Number.isInteger(page) ? Math.min(Math.max(page, 1), pageCount) : 1;
+
+  return (
+    <nav
+      className="flex flex-wrap items-center justify-between gap-2"
+      aria-label={ariaLabel}
+    >
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={currentPage <= 1}
+        onClick={() => onPageChange(currentPage - 1)}
+      >
+        Previous
+      </Button>
+      <p className="text-xs text-slate-600" aria-live="polite">
+        Page {currentPage} of {pageCount}
+      </p>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={currentPage >= pageCount}
+        onClick={() => onPageChange(currentPage + 1)}
+      >
+        Next
+      </Button>
+    </nav>
+  );
+}
+
 export function Modal({
   open,
   title,
@@ -227,6 +324,7 @@ export function Modal({
   children,
   footer,
   maxWidthClass = 'max-w-lg',
+  closeDisabled = false,
 }: {
   open: boolean;
   title: string;
@@ -234,33 +332,68 @@ export function Modal({
   children: React.ReactNode;
   footer?: React.ReactNode;
   maxWidthClass?: string;
+  closeDisabled?: boolean;
 }): React.JSX.Element | null {
+  const dialogRef = React.useRef<HTMLDivElement>(null);
+  const titleId = React.useId();
+
   React.useEffect(() => {
     if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+    const previouslyFocused = document.activeElement;
+    dialogRef.current?.focus();
+    return () => {
+      if (previouslyFocused instanceof HTMLElement) previouslyFocused.focus();
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
+
+  function handleDialogKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
+    if (event.key === 'Escape') {
+      if (!closeDisabled) onClose();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+
+    const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    if (!focusable?.length) {
+      event.preventDefault();
+      dialogRef.current?.focus();
+      return;
+    }
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || document.activeElement === dialogRef.current)) {
+      event.preventDefault();
+      first?.focus();
+    }
+  }
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={title}
+      aria-labelledby={titleId}
+      tabIndex={-1}
+      ref={dialogRef}
+      onKeyDown={handleDialogKeyDown}
     >
       <div className={cn('w-full rounded border border-slate-300 bg-white', maxWidthClass)}>
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-          <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+          <h3 id={titleId} className="text-sm font-semibold text-slate-900">{title}</h3>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="rounded px-2 py-0.5 text-sm text-slate-600 hover:bg-slate-100"
+            disabled={closeDisabled}
+            className="rounded px-2 py-0.5 text-sm text-slate-600 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Esc
           </button>
