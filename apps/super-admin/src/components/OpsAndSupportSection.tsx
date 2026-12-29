@@ -31,6 +31,7 @@ export function InfrastructureAndReleasesSection(): React.JSX.Element {
   const [feedback, setFeedback] = React.useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
 
   const [srvForm, setSrvForm] = React.useState({
+    environment: '',
     hostname: '',
     ipAddress: '',
     tier: '',
@@ -119,6 +120,7 @@ export function InfrastructureAndReleasesSection(): React.JSX.Element {
       adminFetch('/control-plane/servers', {
         method: 'POST',
         body: JSON.stringify({
+          environment: srvForm.environment,
           hostname: srvForm.hostname.trim(),
           ipAddress: srvForm.ipAddress.trim(),
           tier: srvForm.tier.trim(),
@@ -346,6 +348,9 @@ export function InfrastructureAndReleasesSection(): React.JSX.Element {
 
       <Modal open={serverModal} title="Update VPS Node Telemetry" onClose={() => setServerModal(false)} footer={<><Button variant="outline" onClick={() => setServerModal(false)}>Cancel</Button><Button variant="secondary" disabled={saveServerMutation.isPending || Object.values(srvForm).some(v => !v.trim()) || [srvForm.cpuPercent,srvForm.memoryPercent,srvForm.storagePercent,srvForm.activeDbConns].some(v => !Number.isFinite(Number(v)))} onClick={() => saveServerMutation.mutate()}>Save Node</Button></>}>
         <div className="grid grid-cols-2 gap-3 text-xs">
+          <select aria-label="Environment" className="rounded border p-2" value={srvForm.environment} onChange={e=>setSrvForm({...srvForm,environment:e.target.value})}>
+            <option value="">Select environment</option><option>DEMO</option><option>PRODUCTION</option><option>HEALTHCARE</option>
+          </select>
           <Input aria-label="Server tier" placeholder="Server tier" value={srvForm.tier} onChange={e => setSrvForm({...srvForm,tier:e.target.value})} />
           <div><Label required>Hostname</Label><Input value={srvForm.hostname} onChange={(e) => setSrvForm((s) => ({ ...s, hostname: e.target.value }))} /></div>
           <div><Label required>IP Address</Label><Input value={srvForm.ipAddress} onChange={(e) => setSrvForm((s) => ({ ...s, ipAddress: e.target.value }))} /></div>

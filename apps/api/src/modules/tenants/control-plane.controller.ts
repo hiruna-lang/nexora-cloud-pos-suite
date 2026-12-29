@@ -1,3 +1,4 @@
+import { eventSchema, transitionSchema, pageSchema, limitSchema, allocationSchema } from './operations';
 import { Body, Controller, Get, Header, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { PERMISSIONS } from '@nexora/permissions';
@@ -241,6 +242,40 @@ export class ControlPlaneController {
     @Body(new ZodValidationPipe(recordNexoraPaymentSchema)) body: RecordNexoraPaymentInput,
   ) {
     return this.service.recordNexoraPayment({ invoiceId, input: body, adminUserId: admin.id });
+  }
+
+  @Get('operations')
+  @RequirePermissions(PERMISSIONS.CONTROL_DEPLOYMENTS_MANAGE)
+  operations(@Query(new ZodValidationPipe(pageSchema)) query:z.infer<typeof pageSchema>) {
+    return this.service.listEvents(query);
+  }
+
+  @Get('operations/:id/history')
+  @RequirePermissions(PERMISSIONS.CONTROL_DEPLOYMENTS_MANAGE)
+  history(@Param('id') id:string) {return this.service.eventHistory(id);}
+
+  @Post('operations')
+  @RequirePermissions(PERMISSIONS.CONTROL_DEPLOYMENTS_MANAGE)
+  createEvent(@CurrentUser() admin:AuthenticatedUser,@Body(new ZodValidationPipe(eventSchema)) body:z.infer<typeof eventSchema>) {
+    return this.service.openEvent(body,admin.id);
+  }
+
+  @Patch('operations/:id')
+  @RequirePermissions(PERMISSIONS.CONTROL_DEPLOYMENTS_MANAGE)
+  moveEvent(@CurrentUser() admin:AuthenticatedUser,@Param('id') id:string,@Body(new ZodValidationPipe(transitionSchema)) body:z.infer<typeof transitionSchema>) {
+    return this.service.moveEvent(id,body,admin.id);
+  }
+
+  @Patch('servers/:id/limit')
+  @RequirePermissions(PERMISSIONS.CONTROL_DEPLOYMENTS_MANAGE)
+  limit(@CurrentUser() admin:AuthenticatedUser,@Param('id') id:string,@Body(new ZodValidationPipe(limitSchema)) body:z.infer<typeof limitSchema>) {
+    return this.service.setDeploymentLimit(id,body,admin.id);
+  }
+
+  @Patch('deployments/:id/allocation')
+  @RequirePermissions(PERMISSIONS.CONTROL_DEPLOYMENTS_MANAGE)
+  allocate(@CurrentUser() admin:AuthenticatedUser,@Param('id') id:string,@Body(new ZodValidationPipe(allocationSchema)) body:z.infer<typeof allocationSchema>) {
+    return this.service.allocateDeployment(id,body,admin.id);
   }
 
   @Get('servers')

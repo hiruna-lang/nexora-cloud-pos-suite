@@ -34,7 +34,7 @@ UI source keys under apps/
 
 Tenant controllers and services under apps/api/src/modules/printing and industries/{mobile,auto-parts} use tenant storage. Check permission denial, wrong branch, missing entitlement, validation and retry errors for every operation before sign-off. Existing mobile-autoparts-bookshop-cosmetics.integration.spec.ts is a starting point for PostgreSQL coverage. No page has browser sign-off in this audit.
 
-## Changes on shalinda
+## First increment on shalinda
 
 - SA-18 and SA-22 remove sample telemetry and release information. Enter actual tier and optional migration tag. SA-24 requires explicit client selection. These are manual entry forms.
 - SA-21 uses POST control-plane/backups. Send isEncrypted=true, scope, storageTarget and a client UUID only for TENANT_DB. Omitted status now means RUNNING. VERIFIED requires a positive byte count and SHA-256. Existing callers must supply this evidence. POST control-plane/backups/:backupId/verify-restore records one operator attestation, guarded by artifact status and evidence. Both writes include transactional admin audit logs. No automatic remote verification.
@@ -43,10 +43,35 @@ Tenant controllers and services under apps/api/src/modules/printing and industri
 - AUT-01 uses GET auto-parts/search with optional query, make, model, engineCode, grade and four-digit year (1950?2040). Invalid filters fail validation. Fitment creation and audit commit together. Supply the actual catalogue citation manually.
 - No schema changes, new routes or entitlement changes. No change to demo publication.
 
-## Operations and verification
+## First increment verification
 
 Install frozen dependencies with pnpm 10.6.5, generate both clients with pnpm db:generate, then run pnpm build before pnpm typecheck, pnpm lint and pnpm test on a fresh checkout. Shared package imports use build output. All four passed including 34 Vitest and 20 Jest tests with 19 database tests skipped in the default run. Includes existing guard tests. Playwright discovered 15 tests and skipped all with live mode off. Docker Desktop started but the official postgres:16-alpine image download stalled across two attempts. No database migrations or seeds ran. Compose configuration parsed with temporary inputs and --no-env-resolution. Full configuration requires a local .env. No browser verification or k6 results.
 
 Run bash infrastructure/backup/check-backup.sh for a local file-handling regression (passed with stub commands). For an approved drill, retrieve both encrypted object and checksum from off-server storage into an isolated directory. Check sha256sum -c on the sidecar and compare against independently recorded evidence before decryption. Use isolated credentials and a disposable matching database with operator approval. Validate ledger counts and application reads, record elapsed time and data loss, then attest only a successful drill. Never enter signed URLs or credentials in storageTarget.
 
 External gates remain open for physical devices, Hostinger TLS and recovery, storage, SMS, SMTP, WhatsApp and approved merchant/LankaQR integration. Keep manual payment recording separate from gateway settlement. Coordinate lifecycle and grants with Hiruna, stock and reconciliation with Isara and browser acceptance with Kaveen. No commercial readiness claim.
+
+## Control-plane continuation from dd39ff6
+
+SA-18, SA-19, SA-20 and SA-26 are IN_PROGRESS. The baseline table above records the original inspection. Super Admin uses section state at / in apps/super-admin/src/App.tsx. The new Operations.tsx component shares the authenticated adminFetch client with the existing infrastructure page. Deployment management permission and control-plane authentication apply to all new endpoints. No tenant database URIs are returned by these actions.
+
+|Page|Section and API under control-plane|Persistence and behavior|Remaining work|
+|---|---|---|---|
+|SA-18|infrastructure, GET/POST servers|ServerNode telemetry and AdminAuditLog update together. Environment changes are refused.|Automatic telemetry collection and alerting|
+|SA-19|allocation, PATCH servers/:id/limit and deployments/:id/allocation|Configured deployment slots, server environment, 15-minute heartbeat, active incident and maintenance checks. Unset capacity blocks assignment. Healthcare requires a dedicated slot.|Measured capacity, live allocation and migration runbooks|
+|SA-20|jobs, GET deployments and existing POST clients/:clientId/deployments|Latest 150 jobs, search and pagination, queue key conflict checks, audit and requeue with version checks. Requeue never marks a job active.|Worker execution, migration and health probes, rollback and full history paging|
+|SA-26|events, GET/POST operations, PATCH operations/:id, GET operations/:id/history|OperationalEvent and AdminAuditLog, server-side paging, status filters, impact, maintenance window checks, optimistic version and audit notes.|Notifications and operations sign-off|
+
+Backend sources under apps/api/src/modules/tenants include operations.ts and control-plane.controller.ts and control-plane.service.ts. Migration 20261229000100_operations adds server limits and operational events. Existing server limits are unset until configured by an operator. Database serialization conflicts require a refresh and review before resubmission.
+
+### Local verification environment
+
+The pinned postgres:16-alpine image pulled on retry. Earlier stalls had no definitive root cause. Docker engine 29.6.2 responded with a proxy configured. Approximately 72 GB was free. Existing unrelated PostgreSQL 17 used port 15432. Dedicated Compose project nexora-shalinda-dev uses 127.0.0.1 ports 25432 and 15433 via a local override. Both databases passed health checks, two control and five tenant migrations applied, and development seeds ran. Local credentials are excluded from Git. Repeat on clean development data only.
+
+Use the compiled API after pnpm build with pnpm --filter @nexora/api start:prod in development mode. The existing tsx watcher produced undefined Nest reflector dependencies. API port 4000 and Vite ports 5173 through 5175 were used. The HTTP JSON replacer in apps/api/src/main.ts prevents raw bigint serialization failures and emits decimal strings outside the safe integer range. Existing manual conversions elsewhere still require review.
+
+Live Playwright passed 16/16 including tests/e2e/operations.spec.ts after correcting the server count response. The test uses the DEMO server fixture created by control-plane.integration.spec.ts. Earlier runs failed under the watcher and when allocation counts were absent. No off-site recovery or production deployment performed.
+
+### Shalinda control-plane increment ? 29/12/2026
+
+SA-18, SA-19, SA-20 and SA-26 remain IN_PROGRESS. See SHALINDA_AUDIT.md for scope. PostgreSQL 16 is running with seven migrations applied across both databases. Lint, typecheck, build, 34 Vitest, 40 Jest including live database tests, and 16 live Playwright checks passed. A parallel retail test observed 17 instead of 35 loyalty points during a temporary shared rate change. Live Jest suites now run serially with concurrent operations inside tests preserved. No live provisioning, deployment or recovery claim.

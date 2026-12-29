@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { Operations } from './components/Operations';
 import * as React from 'react';
 import { ALL_PRODUCT_EDITIONS } from '@nexora/configuration';
 import { formatCurrencyMinor, parseMajorToMinor } from '@nexora/money';
@@ -56,6 +57,7 @@ type SectionKey =
   | 'demos'
   | 'subscriptions'
   | 'invoices'
+  | 'events' | 'allocation' | 'jobs'
   | 'infrastructure'
   | 'support'
   | 'security';
@@ -246,7 +248,7 @@ function SuperAdminConsole(): React.JSX.Element {
           templateName:
             env === 'HEALTHCARE'
               ? 'healthcare-dedicated-node-v1'
-              : 'commercial-shared-api-isolated-db-v1',
+              : env === 'DEMO' ? 'demo-sandbox-isolated-v1' : 'commercial-shared-api-isolated-db-v1',
           targetVersion: version,
           idempotencyKey: `dep-${clientId.slice(0, 8)}-${Date.now()}`,
         }),
@@ -375,6 +377,9 @@ function SuperAdminConsole(): React.JSX.Element {
     { key: 'subscriptions', label: 'Subscriptions & Contracts', icon: FileText },
     { key: 'invoices', label: 'Nexora Invoices & Pay', icon: CreditCard },
     { key: 'infrastructure', label: 'Servers, Backups & Releases', icon: Server },
+    { key: 'allocation', label: 'Tenant Allocation', icon: Building2 },
+    { key: 'jobs', label: 'Provisioning Jobs', icon: Server },
+    { key: 'events', label: 'Incidents & Maintenance', icon: Activity },
     { key: 'support', label: 'Support & Access Grants', icon: LifeBuoy },
     { key: 'security', label: 'Admins, MFA & Audit', icon: KeyRound },
   ];
@@ -721,6 +726,7 @@ function SuperAdminConsole(): React.JSX.Element {
         {section === 'subscriptions' ? <SubscriptionsAndContractsSection /> : null}
         {section === 'invoices' ? <NexoraInvoicesSection /> : null}
         {section === 'infrastructure' ? <InfrastructureAndReleasesSection /> : null}
+        {(section === 'allocation' || section === 'events' || section === 'jobs') && <Operations key={section} mode={section} />}
         {section === 'support' ? <SupportTicketsAndGrantsSection /> : null}
         {section === 'security' ? <AdminsMfaAndAuditSection /> : null}
       </main>

@@ -31,3 +31,7 @@
 ## Shalinda ? 29/12/2026 ? IN_PROGRESS
 
 See [20-page audit and remaining work](SHALINDA_AUDIT.md). SA-18/21/22/24, POS-24, ELE-01/02/03 and AUT-01 received targeted fixes. Lint, type checking, builds and 54 non-database tests passed. PostgreSQL 16 image download stalled. Database and browser acceptance, physical hardware, provider and recovery gates remain open. No readiness changes.
+
+### Shalinda control-plane increment ? 29/12/2026
+
+SA-18, SA-19, SA-20 and SA-26 remain IN_PROGRESS. See SHALINDA_AUDIT.md for scope. PostgreSQL 16 is running with seven migrations applied across both databases. Lint, typecheck, build, 34 Vitest, 40 Jest including live database tests, and 16 live Playwright checks passed. A parallel retail test observed 17 instead of 35 loyalty points during a temporary shared rate change. Live Jest suites now run serially with concurrent operations inside tests preserved. No live provisioning, deployment or recovery claim.
