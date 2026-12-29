@@ -609,6 +609,34 @@ export const updateProductEditionSchema = z
     annualFeeMinor: nonNegativeMinorSchema.optional(),
     supportedVersion: z.string().trim().regex(/^\d+\.\d+\.\d+$/).optional(),
     shortDescription: z.string().trim().min(10).max(400).optional(),
+    defaultModules: z.array(z.string().trim().min(3).max(80)).min(1).optional(),
+  })
+  .strict();
+
+export const provisionProductClientSchema = z
+  .object({
+    idempotencyKey: z.string().trim().min(8).max(128).optional(),
+    businessName: z.string().trim().min(2).max(160),
+    businessCategory: z.string().trim().min(2).max(100),
+    contactName: z.string().trim().min(2).max(120),
+    contactEmail: z.string().trim().email().max(160),
+    contactPhone: sriLankaPhoneSchema,
+    address: z.string().trim().min(4).max(400),
+    subdomain: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(/^[a-z0-9](?:[a-z0-9-]{1,46}[a-z0-9])?$/, 'Invalid subdomain format (lowercase letters, digits, hyphens)'),
+    enabledModules: z.array(z.string().trim().min(3).max(80)).min(1),
+    branchLimit: z.number().int().min(1).max(200).default(1),
+    terminalLimit: z.number().int().min(1).max(500).default(2),
+    userLimit: z.number().int().min(1).max(500).default(15),
+    setupFeeMinor: nonNegativeMinorSchema.default(0),
+    annualFeeMinor: nonNegativeMinorSchema.default(0),
+    adminFullName: z.string().trim().min(2).max(120),
+    adminEmail: z.string().trim().email().max(160),
+    adminPassword: z.string().min(8).max(128),
+    cashierPin: z.string().regex(/^\d{4,8}$/, 'Cashier PIN must be 4-8 digits').default('1234'),
   })
   .strict();
 
@@ -2061,3 +2089,4 @@ export type UpdateRestaurantFulfillmentInput = z.infer<typeof updateRestaurantFu
 export type BakeryPlanRequestInput = z.infer<typeof bakeryPlanRequestSchema>;
 export type CreateRecurringSalonAppointmentInput = z.infer<typeof createRecurringSalonAppointmentSchema>;
 export type UpdateMedicineBatchStatusInput = z.infer<typeof updateMedicineBatchStatusSchema>;
+export type ProvisionProductClientInput = z.infer<typeof provisionProductClientSchema>;

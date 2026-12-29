@@ -5,8 +5,12 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
+  ESSENTIAL_POS_MODULES,
+  getEditionModuleBlueprint,
+  getVisibleNavigation,
   MODULE_REGISTRY,
   PRODUCT_REGISTRY,
   resolveEffectiveConfig,
@@ -30,6 +34,7 @@ import type {
   CreateSubscriptionInput,
   CreateSupportTicketInput,
   ExtendDemoInput,
+  ProvisionProductClientInput,
   PublishClientConfigRevisionInput,
   RecordBackupJobInput,
   RecordNexoraPaymentInput,
@@ -44,6 +49,7 @@ import { getEnv } from '../../common/config/env';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { serializeSafeJson } from '../../common/filters/global-exception.filter';
 import { ControlPrismaService } from '../../common/prisma/control-prisma.service';
+import { TenantConnectionManager } from '../../common/prisma/tenant-connection-manager.service';
 
 const ALLOWED_DEPLOYMENT_TEMPLATES = new Set([
   'commercial-shared-api-isolated-db-v1',
@@ -56,6 +62,7 @@ export class ControlPlaneService {
   constructor(
     private readonly db: ControlPrismaService,
     private readonly crypto: CryptoService,
+    @Optional() private readonly poolManager?: TenantConnectionManager,
   ) {}
 
   async getOverviewMetrics() {
@@ -491,6 +498,19 @@ export class ControlPlaneService {
           'Public demo availability can only be published after the product passes QA and reaches AVAILABLE status',
       });
     }
+    if (params.input.defaultModules) {
+      const validation = validateModuleCombination({
+        editionCode: current.code as ProductEditionCode,
+        environment: current.requiresHealthcareBoundary ? 'DEMO' : 'PRODUCTION',
+        modules: params.input.defaultModules,
+      });
+      if (!validation.valid) {
+        throw new BadRequestException({
+          code: 'INVALID_MODULE_COMBINATION',
+          message: validation.errors.join(' '),
+        });
+      }
+    }
 
     const updated = await this.db.productEdition.update({
       where: { id: current.id },
@@ -507,6 +527,7 @@ export class ControlPlaneService {
           : {}),
         ...(params.input.supportedVersion ? { supportedVersion: params.input.supportedVersion } : {}),
         ...(params.input.shortDescription ? { shortDescription: params.input.shortDescription } : {}),
+        ...(params.input.defaultModules ? { defaultModules: params.input.defaultModules } : {}),
       },
     });
     await this.db.adminAuditLog.create({
@@ -519,6 +540,242 @@ export class ControlPlaneService {
       },
     });
     return serializeSafeJson(updated);
+  }
+
+  /**
+   * Returns the structured essential + industry + optional module blueprint and
+   * configured default template for any of the 15 POS products.
+   */
+  async getProductBlueprint(editionCode: string) {
+    if (!(editionCode in PRODUCT_REGISTRY)) {
+      throw new NotFoundException({ code: 'EDITION_NOT_FOUND', message: 'Product edition not found' });
+    }
+    const dbEdition = await this.db.productEdition.findUnique({
+      where: { code: editionCode },
+      include: { _count: { select: { clients: true, demoAccounts: true } } },
+    });
+    const blueprint = getEditionModuleBlueprint(
+      editionCode as ProductEditionCode,
+      dbEdition?.defaultModules,
+    );
+    return serializeSafeJson({
+      edition: dbEdition,
+      blueprint,
+    });
+  }
+
+  /**
+   * Provisions a real customer workspace directly from a POS Product Blueprint with:
+   * 1. Validated custom module selection (essential POS billing/printer + chosen industry & optional modules)
+   * 2. Versioned ClientConfigRevision v1 + commercial Subscription + Audit Log
+   * 3. Real Argon2id-hashed BUSINESS_OWNER user login & cashier PIN in the tenant database
+   */
+  async provisionClientFromProduct(params: {
+    editionCode: string;
+    input: ProvisionProductClientInput;
+    adminUserId: string;
+  }) {
+    if (!(params.editionCode in PRODUCT_REGISTRY)) {
+      throw new NotFoundException({ code: 'EDITION_NOT_FOUND', message: 'Product edition not found' });
+    }
+    const editionCode = params.editionCode as ProductEditionCode;
+    const edition = await this.db.productEdition.findUnique({ where: { code: editionCode } });
+    if (!edition) {
+      throw new NotFoundException({ code: 'EDITION_NOT_FOUND', message: 'Product edition not found' });
+    }
+
+    // Ensure all essential core POS functions (POS terminal, catalogue, returns, bill printing, shifts) are enabled
+    const mergedModules = Array.from(
+      new Set<string>([...ESSENTIAL_POS_MODULES, ...params.input.enabledModules]),
+    );
+    const configDef = PRODUCT_REGISTRY[editionCode];
+    // Healthcare editions must remain isolated fictional DEMO sandbox until regulatory sign-off
+    const targetEnvironment = configDef.requiresHealthcareBoundary ? 'DEMO' : 'PRODUCTION';
+
+    const validation = validateModuleCombination({
+      editionCode,
+      environment: targetEnvironment,
+      modules: mergedModules,
+    });
+    if (!validation.valid) {
+      throw new BadRequestException({
+        code: 'INVALID_MODULE_COMBINATION',
+        message: validation.errors.join(' '),
+      });
+    }
+
+    const env = getEnv();
+    const useLocalDevDb = env.NODE_ENV !== 'production' && Boolean(env.DEFAULT_TENANT_DATABASE_URL);
+    const databaseRef = `tenant_${params.input.subdomain.replace(/-/g, '_')}`;
+    const targetDbUri = useLocalDevDb
+      ? env.DEFAULT_TENANT_DATABASE_URL!
+      : `postgresql://nexora_${databaseRef}:PROVISION_PENDING@db-internal:5432/${databaseRef}`;
+    const encryptedDbUri = this.crypto.encryptAtRest(targetDbUri);
+
+    const existingSub = await this.db.client.findUnique({
+      where: { subdomain: params.input.subdomain },
+    });
+    if (existingSub) {
+      throw new ConflictException({
+        code: 'SUBDOMAIN_TAKEN',
+        message: `Subdomain "${params.input.subdomain}" is already assigned to another customer.`,
+      });
+    }
+
+    const refCode = `NX-${Date.now().toString().slice(-6)}`;
+    const renewalDate = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+
+    const client = await this.db.$transaction(async (tx) => {
+      const created = await tx.client.create({
+        data: {
+          idempotencyKey: params.input.idempotencyKey,
+          referenceCode: refCode,
+          businessName: params.input.businessName,
+          businessCategory: params.input.businessCategory,
+          contactName: params.input.contactName,
+          contactEmail: params.input.contactEmail,
+          contactPhone: params.input.contactPhone,
+          address: params.input.address,
+          productEditionId: edition.id,
+          environment: targetEnvironment,
+          subdomain: params.input.subdomain,
+          databaseRef,
+          encryptedDbUri,
+          enabledModules: mergedModules,
+          branchLimit: params.input.branchLimit,
+          terminalLimit: params.input.terminalLimit,
+          userLimit: params.input.userLimit,
+          status: targetEnvironment === 'DEMO' ? 'TRIAL' : 'ACTIVE',
+          onboardingStep: 13,
+          activeConfigRevision: 1,
+          installedAt: new Date(),
+          renewalDate,
+          configRevisions: {
+            create: {
+              revision: 1,
+              enabledModules: mergedModules,
+              branchLimit: params.input.branchLimit,
+              terminalLimit: params.input.terminalLimit,
+              userLimit: params.input.userLimit,
+              changeSummary: `Provisioned from ${edition.name} Product Builder`,
+              status: 'PUBLISHED',
+              createdById: params.adminUserId,
+            },
+          },
+          subscriptions: {
+            create: {
+              planName: `${edition.name} Custom Plan`,
+              setupFeeMinor: BigInt(params.input.setupFeeMinor),
+              annualHostingMinor: BigInt(params.input.annualFeeMinor),
+              entitledModules: mergedModules,
+              branchLimit: params.input.branchLimit,
+              terminalLimit: params.input.terminalLimit,
+              userLimit: params.input.userLimit,
+              startDate: new Date(),
+              expiryDate: renewalDate,
+              renewalDate,
+              status: 'ACTIVE',
+            },
+          },
+        },
+        include: { productEdition: { select: { code: true, name: true } } },
+      });
+
+      await tx.adminAuditLog.create({
+        data: {
+          adminUserId: params.adminUserId,
+          action: 'CLIENT.PROVISIONED_FROM_PRODUCT_BUILDER',
+          entityType: 'Client',
+          entityId: created.id,
+          metadata: {
+            referenceCode: refCode,
+            subdomain: params.input.subdomain,
+            editionCode,
+            environment: targetEnvironment,
+            enabledModuleCount: mergedModules.length,
+            adminEmail: params.input.adminEmail.toLowerCase(),
+          },
+        },
+      });
+      return created;
+    });
+
+    // Provision real Argon2id BUSINESS_OWNER login user into the tenant DB when connected
+    let tenantUserProvisioned = false;
+    const ownerEmail = params.input.adminEmail.toLowerCase().trim();
+    if (this.poolManager && useLocalDevDb) {
+      const tenantDb = this.poolManager.getClient(databaseRef, targetDbUri);
+      const passwordHash = await this.crypto.hashSecret(params.input.adminPassword);
+      const cashierPinHash = await this.crypto.hashSecret(params.input.cashierPin);
+      const ownerRole = await tenantDb.role.upsert({
+        where: { code: ROLE_CODES.BUSINESS_OWNER },
+        update: {},
+        create: {
+          code: ROLE_CODES.BUSINESS_OWNER,
+          name: 'Business Owner',
+          permissions: [...DEFAULT_ROLE_PERMISSIONS[ROLE_CODES.BUSINESS_OWNER]],
+        },
+      });
+      const branches = await tenantDb.branch.findMany({ where: { isActive: true }, take: 10 });
+      const user = await tenantDb.user.upsert({
+        where: { email: ownerEmail },
+        update: {
+          fullName: params.input.adminFullName,
+          phone: params.input.contactPhone,
+          passwordHash,
+          cashierPinHash,
+          isActive: true,
+          failedAttempts: 0,
+          lockedUntil: null,
+        },
+        create: {
+          email: ownerEmail,
+          fullName: params.input.adminFullName,
+          phone: params.input.contactPhone,
+          passwordHash,
+          cashierPinHash,
+          isActive: true,
+        },
+      });
+      await tenantDb.userRole.upsert({
+        where: { userId_roleId: { userId: user.id, roleId: ownerRole.id } },
+        update: {},
+        create: { userId: user.id, roleId: ownerRole.id },
+      });
+      for (const b of branches) {
+        await tenantDb.userBranch.upsert({
+          where: { userId_branchId: { userId: user.id, branchId: b.id } },
+          update: {},
+          create: { userId: user.id, branchId: b.id },
+        });
+      }
+      tenantUserProvisioned = true;
+    }
+
+    const visiblePages = getVisibleNavigation(
+      editionCode,
+      mergedModules as FeatureModuleCode[],
+      DEFAULT_ROLE_PERMISSIONS[ROLE_CODES.BUSINESS_OWNER],
+    ).map((n) => ({ label: n.label, path: n.path, group: n.group }));
+
+    const workspaceUrl = useLocalDevDb
+      ? `${env.POS_WEB_ORIGIN}/?client=${client.subdomain}`
+      : `https://${client.subdomain}.${env.ALLOWED_ROOT_DOMAIN}`;
+
+    const { encryptedDbUri: _redacted, ...safeClient } = client;
+    return serializeSafeJson({
+      client: safeClient,
+      credentials: {
+        workspaceUrl,
+        loginEmail: ownerEmail,
+        initialPassword: params.input.adminPassword,
+        cashierPin: params.input.cashierPin,
+        assignedRole: ROLE_CODES.BUSINESS_OWNER,
+        tenantUserProvisioned,
+        visiblePages,
+      },
+      warnings: validation.warnings,
+    });
   }
 
   async updateClientOnboarding(params: {

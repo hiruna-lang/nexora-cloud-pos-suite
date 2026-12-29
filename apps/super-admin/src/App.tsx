@@ -59,7 +59,11 @@ import {
   InfrastructureAndReleasesSection,
   SupportTicketsAndGrantsSection,
 } from './components/OpsAndSupportSection';
+import { ProductWorkspaceBuilderModal } from './components/ProductWorkspaceBuilderModal';
 import { adminFetch, API_BASE } from './lib/adminApi';
+
+const POS_WEB_ORIGIN =
+  (import.meta.env.VITE_POS_WEB_ORIGIN as string | undefined) ?? 'http://localhost:5173';
 
 const queryClient = new QueryClient();
 
@@ -108,6 +112,7 @@ function SuperAdminConsole(): React.JSX.Element {
   const [clientModalOpen, setClientModalOpen] = React.useState(false);
   const [clientSearch, setClientSearch] = React.useState('');
   const [editingProduct, setEditingProduct] = React.useState<DbProductEdition | null>(null);
+  const [buildingProduct, setBuildingProduct] = React.useState<DbProductEdition | null>(null);
   const [configuringClient, setConfiguringClient] = React.useState<{
     id: string;
     name: string;
@@ -621,7 +626,16 @@ function SuperAdminConsole(): React.JSX.Element {
                 {(productsQuery.data ?? []).map((p) => (
                   <tr key={p.id}>
                     <td className="px-3 py-2 tabular-nums">{String(p.displayOrder).padStart(2, '0')}</td>
-                    <td className="px-3 py-2 font-semibold">{p.name}</td>
+                    <td className="px-3 py-2 font-semibold">
+                      <button
+                        type="button"
+                        className="text-left text-blue-700 hover:underline font-semibold"
+                        onClick={() => setBuildingProduct(p)}
+                      >
+                        {p.name}
+                      </button>
+                      <div className="text-[11px] font-normal text-slate-500">{p.category}</div>
+                    </td>
                     <td className="px-3 py-2">
                       <Badge tone={p.requiresHealthcareBoundary ? 'danger' : 'neutral'}>
                         {p.requiresHealthcareBoundary ? 'HEALTHCARE' : 'COMMERCIAL'}
@@ -645,7 +659,14 @@ function SuperAdminConsole(): React.JSX.Element {
                       {formatCurrencyMinor(p.annualFeeMinor, 'LKR')}
                     </td>
                     <td className="px-3 py-2">{p.demoPublished ? 'Published' : 'Private'}</td>
-                    <td className="px-3 py-2 text-right">
+                    <td className="px-3 py-2 text-right space-x-1 whitespace-nowrap">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setBuildingProduct(p)}
+                      >
+                        Build POS &amp; Login
+                      </Button>
                       <Button
                         size="sm"
                         variant="outline"
@@ -660,7 +681,7 @@ function SuperAdminConsole(): React.JSX.Element {
                           });
                         }}
                       >
-                        Configure
+                        Readiness &amp; Pricing
                       </Button>
                     </td>
                   </tr>
@@ -735,6 +756,19 @@ function SuperAdminConsole(): React.JSX.Element {
                       <Button
                         size="sm"
                         variant="outline"
+                        onClick={() =>
+                          window.open(
+                            `${POS_WEB_ORIGIN}/?client=${c.subdomain}`,
+                            '_blank',
+                            'noopener,noreferrer',
+                          )
+                        }
+                      >
+                        Open POS
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
                         onClick={() => setConfiguringClient({ id: c.id, name: c.businessName })}
                       >
                         Config &amp; Lifecycle
@@ -778,6 +812,12 @@ function SuperAdminConsole(): React.JSX.Element {
           </>
         ) : null}
       </main>
+
+      <ProductWorkspaceBuilderModal
+        edition={buildingProduct}
+        onClose={() => setBuildingProduct(null)}
+        onFeedback={setFeedback}
+      />
 
       <ClientConfigManagerModal
         clientId={configuringClient?.id ?? null}

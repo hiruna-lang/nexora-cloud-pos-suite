@@ -18,6 +18,7 @@ import {
   createSupportTicketSchema,
   extendDemoSchema,
   paginationQuerySchema,
+  provisionProductClientSchema,
   publishClientConfigRevisionSchema,
   recordBackupJobSchema,
   recordNexoraPaymentSchema,
@@ -40,6 +41,7 @@ import {
   type CreateSubscriptionInput,
   type CreateSupportTicketInput,
   type ExtendDemoInput,
+  type ProvisionProductClientInput,
   type PublishClientConfigRevisionInput,
   type RecordBackupJobInput,
   type RecordNexoraPaymentInput,
@@ -164,6 +166,26 @@ export class ControlPlaneController {
     @Body(new ZodValidationPipe(updateProductEditionSchema)) body: UpdateProductEditionInput,
   ) {
     return this.service.updateProductEdition({ editionId, input: body, adminUserId: admin.id });
+  }
+
+  @Get('products/:editionCode/blueprint')
+  @RequirePermissions(PERMISSIONS.CONTROL_DASHBOARD_READ)
+  productBlueprint(@Param('editionCode') editionCode: string) {
+    return this.service.getProductBlueprint(editionCode);
+  }
+
+  @Post('products/:editionCode/provision-client')
+  @RequirePermissions(PERMISSIONS.CONTROL_CLIENTS_MANAGE)
+  provisionClientFromProduct(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('editionCode') editionCode: string,
+    @Body(new ZodValidationPipe(provisionProductClientSchema)) body: ProvisionProductClientInput,
+  ) {
+    return this.service.provisionClientFromProduct({
+      editionCode,
+      input: body,
+      adminUserId: admin.id,
+    });
   }
 
   @Patch('clients/:clientId')

@@ -240,6 +240,69 @@ describeControlLive('Hiruna Allocation — Live Control-Plane Suite (SA-02 to SA
     expect(auditPage.items[0]?.metadata.password).toBe('[REDACTED]');
     expect(auditPage.items[0]?.metadata.token).toBe('[REDACTED]');
     expect(auditPage.items[0]?.metadata.safeField).toBe('ok');
+
+    // 7. Product Builder Blueprint & Custom-Module Fashion POS Provisioning (with Credentials)
+    const bp = (await controlService.getProductBlueprint('fashion')) as unknown as {
+      blueprint: {
+        essentialModules: Array<{ code: string }>;
+        industryModules: Array<{ code: string }>;
+        optionalModules: Array<{ code: string }>;
+      };
+    };
+    expect(bp.blueprint.essentialModules.map((m) => m.code)).toEqual(
+      expect.arrayContaining(['core.pos', 'core.catalogue', 'core.returns', 'core.printing', 'core.shifts']),
+    );
+    expect(bp.blueprint.industryModules.map((m) => m.code)).toContain('fashion.variants');
+
+    const provisioned = (await controlService.provisionClientFromProduct({
+      editionCode: 'fashion',
+      adminUserId: admin.id,
+      input: {
+        idempotencyKey: `builder-fashion-${ts}`,
+        businessName: `Kandy Silk & Vogue ${ts}`,
+        businessCategory: 'Apparel & Footwear',
+        contactName: 'Samanthi Silva',
+        contactEmail: `samanthi-${ts}@example.lk`,
+        contactPhone: '0775556677',
+        address: '88 Peradeniya Rd, Kandy',
+        subdomain: `kandy-vogue-${ts.slice(-6)}`,
+        // Essential + Fashion + Inventory + Reports ONLY (excluding Purchasing & Expenses!)
+        enabledModules: [
+          'core.pos',
+          'core.catalogue',
+          'core.returns',
+          'core.printing',
+          'core.shifts',
+          'fashion.variants',
+          'core.inventory',
+          'core.reports',
+        ],
+        branchLimit: 2,
+        terminalLimit: 3,
+        userLimit: 12,
+        setupFeeMinor: 12_000_000,
+        annualFeeMinor: 5_000_000,
+        adminFullName: 'Samanthi Silva',
+        adminEmail: `owner-vogue-${ts}@example.lk`,
+        adminPassword: 'FashionShop#2026',
+        cashierPin: '2468',
+      },
+    })) as unknown as {
+      client: { id: string; enabledModules: string[]; subdomain: string };
+      credentials: {
+        workspaceUrl: string;
+        loginEmail: string;
+        visiblePages: Array<{ path: string; label: string }>;
+      };
+    };
+    expect(provisioned.credentials.loginEmail).toBe(`owner-vogue-${ts}@example.lk`);
+    expect(provisioned.credentials.workspaceUrl).toContain(provisioned.client.subdomain);
+    const paths = provisioned.credentials.visiblePages.map((p) => p.path);
+    expect(paths).toEqual(
+      expect.arrayContaining(['/pos', '/sales', '/printing', '/fashion/matrix', '/inventory', '/reports']),
+    );
+    expect(paths).not.toContain('/purchasing');
+    expect(paths).not.toContain('/expenses');
   });
 });
 

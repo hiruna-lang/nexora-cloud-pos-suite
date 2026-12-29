@@ -182,11 +182,22 @@ export class TenantResolutionGuard implements CanActivate {
   private extractSubdomain(req: TenantScopedRequest): string | null {
     const rawHost = (req.headers['x-forwarded-host'] as string | undefined) ?? req.hostname ?? '';
     const host = rawHost.split(':')[0]?.toLowerCase().trim() ?? '';
-    const rootDomain = getEnv().ALLOWED_ROOT_DOMAIN.toLowerCase();
+    const env = getEnv();
+    const rootDomain = env.ALLOWED_ROOT_DOMAIN.toLowerCase();
     if (host.endsWith(`.${rootDomain}`)) {
       const sub = host.slice(0, -(rootDomain.length + 1));
       if (/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(sub)) {
         return sub;
+      }
+    }
+    // In non-production localhost dev, allow resolving a real Control-Plane provisioned Client
+    // via X-Nexora-Client-Subdomain (never accepted in production where Host header is authoritative).
+    if (env.NODE_ENV !== 'production' && (host === 'localhost' || host === '127.0.0.1')) {
+      const devSub = String(req.headers['x-nexora-client-subdomain'] ?? '')
+        .toLowerCase()
+        .trim();
+      if (/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(devSub)) {
+        return devSub;
       }
     }
     return null;

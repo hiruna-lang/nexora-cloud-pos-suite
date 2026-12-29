@@ -116,6 +116,16 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
       page.getByText('SA-04 — Module Compatibility & Hybrid Dependency Validator'),
     ).toBeVisible();
 
+    // Open Clothing & Fashion POS Function Builder & Customer Login Provisioning Workbench
+    await page.getByRole('button', { name: 'Clothing & Fashion POS' }).click();
+    await expect(
+      page.getByText('Clothing & Fashion POS — POS Function Builder & Customer Login Provisioning'),
+    ).toBeVisible();
+    await expect(page.getByText('1. Essential POS Functions (Always Included)')).toBeVisible();
+    await expect(page.getByText('Thermal & A4 Printing')).toBeVisible();
+    await expect(page.getByText('Live Customer Pages Preview')).toBeVisible();
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+
     await page.getByRole('button', { name: 'Leads & Private Trials' }).click();
     await expect(page.getByText('Leads, Private Trials & Demo Cleanup')).toBeVisible();
 

@@ -1148,3 +1148,102 @@ export function resolveEffectiveConfig(input: EffectiveConfigInput) {
     visibleNavPaths: visibleNavigation.map((n) => n.path),
   };
 }
+
+/**
+ * Mandatory baseline POS modules required for day-to-day billing, catalogue, returns,
+ * cash register reconciliation, and thermal/A4 bill printing in every commercial shop.
+ */
+export const ESSENTIAL_POS_MODULES: ReadonlyArray<FeatureModuleCode> = [
+  'core.pos',
+  'core.catalogue',
+  'core.returns',
+  'core.printing',
+  'core.shifts',
+];
+
+/**
+ * Optional business modules that a Nexora administrator can enable or disable per customer
+ * (e.g., adding Inventory, Reports/Finance, Purchasing, Customers, Expenses, or Promotions).
+ */
+export const OPTIONAL_BUSINESS_MODULES: ReadonlyArray<FeatureModuleCode> = [
+  'core.inventory',
+  'core.reports',
+  'core.customers',
+  'core.purchasing',
+  'core.expenses',
+  'retail.promotions',
+];
+
+export interface BlueprintModuleOption {
+  code: FeatureModuleCode;
+  label: string;
+  group: 'ESSENTIAL' | 'INDUSTRY' | 'OPTIONAL';
+  dependsOn: FeatureModuleCode[];
+  pages: Array<{ label: string; path: string; navGroup: ProductNavItem['group'] }>;
+  defaultEnabled: boolean;
+}
+
+export interface EditionModuleBlueprint {
+  editionCode: ProductEditionCode;
+  editionName: string;
+  category: string;
+  requiresHealthcareBoundary: boolean;
+  essentialModules: BlueprintModuleOption[];
+  industryModules: BlueprintModuleOption[];
+  optionalModules: BlueprintModuleOption[];
+}
+
+/**
+ * Builds the structured function/page blueprint for any of the 15 POS products so Super Admin
+ * can configure essential billing/printer functions, industry pages, and optional business add-ons
+ * (inventory, reports, purchasing, customers, expenses, promotions) per customer.
+ */
+export function getEditionModuleBlueprint(
+  editionCode: ProductEditionCode,
+  savedDefaultModules?: ReadonlyArray<string>,
+): EditionModuleBlueprint {
+  const edition = PRODUCT_REGISTRY[editionCode];
+  const essentialSet = new Set<FeatureModuleCode>(ESSENTIAL_POS_MODULES);
+  const optionalSet = new Set<FeatureModuleCode>(OPTIONAL_BUSINESS_MODULES);
+  const activeDefaults = new Set<string>(
+    savedDefaultModules && savedDefaultModules.length > 0
+      ? savedDefaultModules
+      : edition.defaultModules,
+  );
+
+  const pagesForModule = (code: FeatureModuleCode) =>
+    edition.navigation
+      .filter((nav) => nav.requiredModule === code)
+      .map((nav) => ({ label: nav.label, path: nav.path, navGroup: nav.group }));
+
+  const toOption = (
+    code: FeatureModuleCode,
+    group: BlueprintModuleOption['group'],
+  ): BlueprintModuleOption => {
+    const meta = MODULE_REGISTRY[code];
+    return {
+      code,
+      label: meta.label,
+      group,
+      dependsOn: meta.dependsOn,
+      pages: pagesForModule(code),
+      defaultEnabled: group === 'ESSENTIAL' || activeDefaults.has(code),
+    };
+  };
+
+  const industryCodes = edition.defaultModules.filter(
+    (m) => !essentialSet.has(m) && !optionalSet.has(m),
+  );
+  const used = new Set<FeatureModuleCode>([...ESSENTIAL_POS_MODULES, ...industryCodes]);
+  const optionalCodes = OPTIONAL_BUSINESS_MODULES.filter((m) => !used.has(m));
+
+  return {
+    editionCode,
+    editionName: edition.name,
+    category: edition.category,
+    requiresHealthcareBoundary: edition.requiresHealthcareBoundary,
+    essentialModules: ESSENTIAL_POS_MODULES.map((m) => toOption(m, 'ESSENTIAL')),
+    industryModules: industryCodes.map((m) => toOption(m, 'INDUSTRY')),
+    optionalModules: optionalCodes.map((m) => toOption(m, 'OPTIONAL')),
+  };
+}

@@ -84,7 +84,13 @@ async function bootstrap(): Promise<void> {
     },
     allowedHeaders:
       env.NODE_ENV !== 'production'
-        ? ['Content-Type', 'X-CSRF-Token', 'Idempotency-Key', 'X-Nexora-Demo-Edition']
+        ? [
+            'Content-Type',
+            'X-CSRF-Token',
+            'Idempotency-Key',
+            'X-Nexora-Demo-Edition',
+            'X-Nexora-Client-Subdomain',
+          ]
         : ['Content-Type', 'X-CSRF-Token', 'Idempotency-Key'],
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   });

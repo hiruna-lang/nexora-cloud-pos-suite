@@ -19,16 +19,31 @@ function readCookie(name: string): string | null {
   return match?.[1] ? decodeURIComponent(match[1]) : null;
 }
 
-function resolveDevDemoEdition(): string | null {
-  if (typeof window === 'undefined') return null;
+function resolveDevWorkspaceHeaders(): { demoEdition: string | null; clientSubdomain: string | null } {
+  if (typeof window === 'undefined') return { demoEdition: null, clientSubdomain: null };
   const host = window.location.hostname;
-  if (host !== 'localhost' && host !== '127.0.0.1') return null;
-  const urlEdition = new URLSearchParams(window.location.search).get('edition');
+  if (host !== 'localhost' && host !== '127.0.0.1') {
+    return { demoEdition: null, clientSubdomain: null };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const urlClient = params.get('client')?.toLowerCase().trim();
+  const urlEdition = params.get('edition')?.toLowerCase().trim();
+
+  if (urlClient && /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(urlClient)) {
+    window.sessionStorage.setItem('nexora_client_subdomain', urlClient);
+    window.sessionStorage.removeItem('nexora_demo_edition');
+    return { demoEdition: null, clientSubdomain: urlClient };
+  }
   if (urlEdition && /^[a-z-]+$/.test(urlEdition)) {
     window.sessionStorage.setItem('nexora_demo_edition', urlEdition);
-    return urlEdition;
+    window.sessionStorage.removeItem('nexora_client_subdomain');
+    return { demoEdition: urlEdition, clientSubdomain: null };
   }
-  return window.sessionStorage.getItem('nexora_demo_edition');
+  const storedClient = window.sessionStorage.getItem('nexora_client_subdomain');
+  if (storedClient) {
+    return { demoEdition: null, clientSubdomain: storedClient };
+  }
+  return { demoEdition: window.sessionStorage.getItem('nexora_demo_edition'), clientSubdomain: null };
 }
 
 export async function apiFetch<T>(
@@ -37,8 +52,10 @@ export async function apiFetch<T>(
 ): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase();
   const headers = new Headers(init.headers);
-  const demoEdition = resolveDevDemoEdition();
-  if (demoEdition) {
+  const { demoEdition, clientSubdomain } = resolveDevWorkspaceHeaders();
+  if (clientSubdomain) {
+    headers.set('X-Nexora-Client-Subdomain', clientSubdomain);
+  } else if (demoEdition) {
     headers.set('X-Nexora-Demo-Edition', demoEdition);
   }
   if (!headers.has('Content-Type') && init.body && typeof init.body === 'string') {
