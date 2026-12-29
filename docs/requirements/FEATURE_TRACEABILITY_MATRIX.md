@@ -27,3 +27,34 @@
 | `OPS-001`, `QA-001` | Ops & Performance | Staging Hostinger KVM 1 VPS k6 Load Benchmark (50k Variants / 1M Sale Lines), Physical Printer/Scale Testing, Off-Server Encrypted Backup Restore Drill | N/A | Scripts Ready + Local 400-Req Dev Probe Measured | N/A | Local probe measured (`0` errors); staging KVM 1 k6 & physical hardware drills pending | `BLOCKED` |
 
 > `*` Card & LankaQR remain `MANUAL_EXTERNAL` until an approved Sri Lankan payment gateway is integrated and webhook-verified.
+
+## Shalinda ? 29/12/2026 ? IN_PROGRESS
+
+See [20-page audit and remaining work](SHALINDA_AUDIT.md). SA-18/21/22/24, POS-24, ELE-01/02/03 and AUT-01 received targeted fixes. Lint, type checking, builds and 54 non-database tests passed. PostgreSQL 16 image download stalled. Database and browser acceptance, physical hardware, provider and recovery gates remain open. No readiness changes.
+
+### Shalinda control-plane increment ? 29/12/2026
+
+SA-18, SA-19, SA-20 and SA-26 remain IN_PROGRESS. See SHALINDA_AUDIT.md for scope. PostgreSQL 16 is running with seven migrations applied across both databases. Lint, typecheck, build, 34 Vitest, 40 Jest including live database tests, and 16 live Playwright checks passed. A parallel retail test observed 17 instead of 35 loyalty points during a temporary shared rate change. Live Jest suites now run serially with concurrent operations inside tests preserved. No live provisioning, deployment or recovery claim.
+
+### Shalinda industry and recovery increment ? 29/12/2026
+
+- ELE-02 IN_PROGRESS at /mobile/devices. MobileModulesPage and mobile.controller/service use WarrantyRecord and Sale for branch-scoped GET mobile/warranties, GET mobile/warranties/:id/certificate and POST mobile/warranties/:id/claim. Claims lock the warranty. Replacement stock must match variant and sale branch. Certificate preview and claims are available with permission. Replacement selection, trade-in settlement and installment schedule UI remain open.
+- AUT-03 IN_PROGRESS at /auto-parts/fitment. POST auto-parts/core-exchanges/:id/return conditionally updates HELD within the store credit transaction. Concurrent retry coverage checks a single credit. Deposit capture and cash settlement reconciliation remain open.
+- AUT-04 IN_PROGRESS at /auto-parts/fitment. PartsReport.tsx calls GET auto-parts/reports/analytics with branch, page and 7?365 day filters. AutoPartSpec, InventoryBalance and completed sale lines drive quantity, cost and slow stock figures. Quantity fields now use decimal strings. Line margin excludes return adjustments and is not net profit. Large-dataset benchmarks remain open.
+- No tenant migration was required. Lint, typecheck, build, 34 Vitest and 40 live Jest tests passed. All 16 Playwright tests passed after adding explicit column scopes. The local check-development-restore.sh drill streamed custom dumps into a new isolated PostgreSQL 16 instance on tmpfs and matched selected table counts for both databases. No off-site, encrypted recovery, WAL or RTO claim.
+
+### Shalinda payment settings increment ? 29/12/2026
+
+POS-25 IN_PROGRESS. Tenant migration 20261229000200_branch_payment_methods adds Branch.paymentMethods and paymentVersion, initially retaining every existing method. /settings uses BranchPayments.tsx and GET branches. PATCH branches/:branchId/payment-methods requires core.pos, settings.update, branch membership and a current version. /pos filters the existing checkout choices. The shared branch policy in apps/api/src/modules/branches/payment-policy.ts locks settings for checkout and mobile serialized-device sales. No external gateway authorization, webhook verification, automated settlement or electronic refund support is claimed.
+
+Both development databases are healthy. All eight migrations applied, including this additive migration. Lint, strict type checking, builds, 34 Vitest, 42 Jest including PostgreSQL integration, and 16 live Chrome tests passed. New tests cover competing saves, audit count, validation, disabled split tender and settings visibility. The Compose port variables replace the temporary override. CI now starts both local databases on its existing triggers. YAML, shell syntax and backup regression passed locally. Hosted execution remains unverified.
+
+### SA-23 and POS-24 ? TESTING
+
+Control-plane migration 20261229000300_managed_devices adds ManagedDevice and DeviceActivity. Super Admin DevicesSection.tsx at / uses GET control-plane/devices and POST control-plane/devices/:id/revoke with deployment permission. POS /printing uses DevicePairing.tsx and the printing module's devices.controller.ts and devices.service.ts. GET/POST printing/devices, POST pair, heartbeat and :id/revoke require core.printing, authorized branches and print execution or printer management permissions. Existing Terminal and PrinterProfile records remain tenant-local. See docs/deployment/HARDWARE_COMPATIBILITY.md for limitations. An expired registration must be revoked before replacement.
+
+Existing PostgreSQL 16 services restarted with preserved data. Prisma generation, migrations, fictional seeds, lint, type checking, builds, 37 Vitest, 43 Jest and 17 Chrome tests passed. Pairing and revocation have live software coverage. Physical routing, full device driver support and hardware certification remain open.
+
+### SA-23 and POS-24 credential rotation (TESTING)
+
+POS /printing calls POST printing/devices/rotate with core.printing, printer management permission, authorized branch and current HttpOnly cookie. ManagedDevice digest replacement and DeviceActivity audit are atomic. Pairing expiry remains unchanged. No schema change. Local lint, type checking, production build, 37 Vitest, 43 Jest and 17 live browser tests passed. PostgreSQL coverage includes concurrent replacement, replay, tenant and branch isolation and revocation. Protected physical dispatch and staging acceptance remain open.

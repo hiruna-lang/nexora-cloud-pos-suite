@@ -113,8 +113,8 @@ export class MobileController {
 
   @Get('warranties')
   @RequirePermissions(PERMISSIONS.SALES_READ)
-  listWarranties(@Req() req: TenantScopedRequest, @Query('search') search?: string) {
-    return this.mobileService.listWarranties(req.tenantDb!, search);
+  listWarranties(@CurrentUser() user: AuthenticatedUser, @Req() req: TenantScopedRequest, @Query('search') search?: string) {
+    return this.mobileService.listWarranties(req.tenantDb!, user.branchIds, search);
   }
 
   @Post('warranties/:warrantyId/claim')
@@ -128,6 +128,7 @@ export class MobileController {
     return this.mobileService.processWarrantyClaim({
       db: req.tenantDb!,
       warrantyId,
+      branchIds:user.branchIds,
       input: body,
       actorUserId: user.id,
     });
@@ -136,6 +137,7 @@ export class MobileController {
   @Get('warranties/:warrantyId/certificate')
   @RequirePermissions(PERMISSIONS.PRINT_EXECUTE)
   renderCertificate(
+    @CurrentUser() user: AuthenticatedUser,
     @Req() req: TenantScopedRequest,
     @CurrentTenant() tenant: TenantContext,
     @Param('warrantyId') warrantyId: string,
@@ -144,6 +146,7 @@ export class MobileController {
       req.tenantDb!,
       warrantyId,
       tenant.isDemo,
+      user.branchIds,
     );
   }
 

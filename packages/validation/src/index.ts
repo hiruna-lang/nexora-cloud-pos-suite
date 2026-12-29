@@ -355,7 +355,12 @@ export const upsertPrinterProfileSchema = z
       .string()
       .trim()
       .url()
-      .refine((u) => u.startsWith('http://127.0.0.1') || u.startsWith('http://localhost'), {
+      .refine((u) => {
+        if (!URL.canParse(u)) return false;
+        const url = new URL(u);
+        return url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname)
+          && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash;
+      }, {
         message: 'Local print bridge URL must bind to 127.0.0.1 or localhost only',
       })
       .default('http://127.0.0.1:9100'),
@@ -664,13 +669,15 @@ export const recordBackupJobSchema = z
     clientId: uuidSchema.optional(),
     scope: z.enum(['CONTROL_PLANE', 'TENANT_DB']),
     storageTarget: z.string().trim().min(5).max(300),
-    isEncrypted: z.boolean().default(true),
-    checksumSha256: z.string().trim().max(128).optional(),
+    isEncrypted: z.literal(true),
+    checksumSha256: z.string().trim().regex(/^[a-f0-9]{64}$/i).optional(),
     sizeBytes: z.number().int().nonnegative().optional(),
-    status: z.enum(['RUNNING', 'VERIFIED', 'FAILED']).default('VERIFIED'),
+    status: z.enum(['RUNNING', 'VERIFIED', 'FAILED']).default('RUNNING'),
     errorSummary: z.string().trim().max(400).optional(),
   })
-  .strict();
+  .strict()
+  .refine(v => (v.scope === 'TENANT_DB') === Boolean(v.clientId), 'Tenant backups require a client, control plane backups exclude clients')
+  .refine(v => v.status !== 'VERIFIED' || Boolean(v.checksumSha256 && v.sizeBytes), 'Verified artifacts require a checksum and positive byte count');
 
 export const createSoftwareReleaseSchema = z
   .object({
@@ -1268,6 +1275,15 @@ export const upsertAutoPartSpecSchema = z
     coreDepositMinor: nonNegativeMinorSchema.default(0),
   })
   .strict();
+
+export const autoPartSearchSchema = z.object({
+  query: z.string().trim().min(1).max(160).optional(),
+  make: z.string().trim().min(1).max(60).optional(),
+  model: z.string().trim().min(1).max(80).optional(),
+  engineCode: z.string().trim().min(1).max(60).optional(),
+  grade: upsertAutoPartSpecSchema.shape.grade.removeDefault().optional(),
+  year: z.string().regex(/^\d{4}$/).refine(y => Number(y) >= 1950 && Number(y) <= 2040).optional(),
+}).strict();
 
 export const addVehicleFitmentSchema = z
   .object({

@@ -3,6 +3,7 @@ import { ApiTags } from '@nestjs/swagger';
 import { PERMISSIONS } from '@nexora/permissions';
 import type { AuthenticatedUser } from '@nexora/types';
 import {
+  autoPartSearchSchema,
   addVehicleFitmentSchema,
   createCoreExchangeSchema,
   upsertAutoPartSpecSchema,
@@ -18,7 +19,14 @@ import {
 } from '../../../common/decorators/auth.decorators';
 import type { TenantScopedRequest } from '../../../common/guards/tenant-resolution.guard';
 import { ZodValidationPipe } from '../../../common/pipes/zod-validation.pipe';
+import { assertUserBranchAccess } from '../../../common/guards/permission-entitlement.guard';
 import { AutoPartsService } from './auto-parts.service';
+
+const reportSchema=z.object({
+  lookbackDays:z.string().regex(/^\d{1,3}$/).refine(s=>Number(s)>=7&&Number(s)<=365).optional(),
+  page:z.string().regex(/^[1-9]\d{0,4}$/).optional(),
+  branchId:z.string().uuid().optional(),
+}).strict();
 
 const returnCoreBodySchema = z
   .object({
@@ -36,22 +44,9 @@ export class AutoPartsController {
   @RequirePermissions(PERMISSIONS.PRODUCT_READ)
   searchParts(
     @Req() req: TenantScopedRequest,
-    @Query('query') query?: string,
-    @Query('make') make?: string,
-    @Query('model') model?: string,
-    @Query('year') year?: string,
-    @Query('engineCode') engineCode?: string,
-    @Query('grade') grade?: string,
+    @Query(new ZodValidationPipe(autoPartSearchSchema)) filters: z.output<typeof autoPartSearchSchema>,
   ) {
-    const parsedYear = year ? Number(year) : undefined;
-    return this.autoPartsService.searchParts(req.tenantDb!, {
-      query,
-      make,
-      model,
-      year: parsedYear && !Number.isNaN(parsedYear) ? parsedYear : undefined,
-      engineCode,
-      grade,
-    });
+    return this.autoPartsService.searchParts(req.tenantDb!, { ...filters, year: filters.year ? Number(filters.year) : undefined });
   }
 
   @Post('specs')
@@ -124,8 +119,10 @@ export class AutoPartsController {
 
   @Get('reports/analytics')
   @RequirePermissions(PERMISSIONS.REPORTS_READ)
-  getAnalytics(@Req() req: TenantScopedRequest, @Query('lookbackDays') lookbackDays?: string) {
-    const days = lookbackDays ? Math.max(7, Math.min(365, Number(lookbackDays) || 60)) : 60;
-    return this.autoPartsService.getSlowMovingAndProfitabilityReport(req.tenantDb!, days);
+  getAnalytics(@Req() req:TenantScopedRequest,@CurrentUser() user:AuthenticatedUser,
+    @Query(new ZodValidationPipe(reportSchema)) query:z.infer<typeof reportSchema>) {
+    if(query.branchId) assertUserBranchAccess(user.branchIds,query.branchId);
+    return this.autoPartsService.getSlowMovingAndProfitabilityReport(req.tenantDb!,
+      query.branchId?[query.branchId]:user.branchIds,Number(query.lookbackDays??60),Number(query.page??1));
   }
 }

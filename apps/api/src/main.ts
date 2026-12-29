@@ -22,6 +22,11 @@ async function bootstrap(): Promise<void> {
   const logger = new StructuredLogger();
 
   const app = await NestFactory.create(AppModule, { logger });
+  // Express otherwise throws when a Prisma result contains a bigint.
+  app.getHttpAdapter().getInstance().set('json replacer', (_key: string, value: unknown) => {
+    if (typeof value !== 'bigint') return value;
+    return Number.isSafeInteger(Number(value)) ? Number(value) : value.toString();
+  });
   app.setGlobalPrefix('api/v1');
   app.enableShutdownHooks();
 

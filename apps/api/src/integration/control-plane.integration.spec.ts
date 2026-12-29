@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ControlPrismaClient } from '@nexora/db-control';
 import { CryptoService } from '../common/crypto/crypto.service';
 import { ControlPlaneService } from '../modules/tenants/control-plane.service';
@@ -23,6 +24,53 @@ describeControlLive('Live Control-Plane PostgreSQL Suite (Super Admin & Private 
     if (controlDbUrl && db) {
       await db.$disconnect();
     }
+  });
+
+  it('serializes competing incident updates and rejects overlapping maintenance', async () => {
+    const admin = await db.adminUser.findFirstOrThrow({ where: { isActive: true } });
+    const server = await db.serverNode.create({data:{
+      hostname: randomUUID()+'.example.test', ipAddress:'192.0.2.1', environment:'DEMO', isHealthy:false,
+    }});
+    const input = {requestId:randomUUID(),kind:'INCIDENT' as const,serverId:server.id,
+      title:'Database unavailable',description:'Isolated test incident',severity:'HIGH' as const};
+    const event = await service.openEvent(input,admin.id);
+    expect((await service.openEvent(input,admin.id)).id).toBe(event.id);
+    const move = () => service.moveEvent(event.id,{version:1,status:'INVESTIGATING',note:'Checking logs'},admin.id);
+    const race = await Promise.allSettled([move(),move()]);
+    expect(race.filter(r=>r.status==='fulfilled')).toHaveLength(1);
+    expect(await service.eventHistory(event.id)).toHaveLength(2);
+    const window = {...input,requestId:randomUUID(),kind:'MAINTENANCE' as const,
+      startsAt:new Date(Date.now()+3600000).toISOString(), endsAt:new Date(Date.now()+7200000).toISOString()};
+    await service.openEvent(window,admin.id);
+    await expect(service.openEvent({...window,requestId:randomUUID()},admin.id)).rejects.toThrow('overlaps');
+  });
+
+  it('records only one restore attestation and rejects failed artifacts', async () => {
+    const admin = await db.adminUser.findFirstOrThrow({ where: { isActive: true } });
+    const input = {
+      scope: 'CONTROL_PLANE' as const,
+      storageTarget: 's3://example/isolated-test.age',
+      isEncrypted: true as const,
+      checksumSha256: 'a'.repeat(64),
+      sizeBytes: 123,
+    };
+    const failed = await service.recordBackupJob({
+      adminUserId: admin.id,
+      input: { ...input, status: 'FAILED' },
+    });
+    await expect(service.markBackupRestoreVerified(failed.id, admin.id)).rejects.toThrow();
+    const job = await service.recordBackupJob({
+      adminUserId: admin.id,
+      input: { ...input, status: 'VERIFIED' },
+    });
+    const results = await Promise.allSettled([
+      service.markBackupRestoreVerified(job.id, admin.id),
+      service.markBackupRestoreVerified(job.id, admin.id),
+    ]);
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    expect(await db.adminAuditLog.count({
+      where: { entityId: job.id, action: 'BACKUP.RESTORE_DRILL_VERIFIED' },
+    })).toBe(1);
   });
 
   it('enforces honest readiness gate, runs full Nexora billing & overpayment guard, enforces Healthcare support grant rules, and converts private trials cleanly without copying demo data', async () => {
@@ -76,6 +124,25 @@ describeControlLive('Live Control-Plane PostgreSQL Suite (Super Admin & Private 
     };
     expect(conv.demoTransactionsCopied).toBe(false);
     expect(conv.convertedClient.databaseRef).not.toBe(trialRes.demoAccount.subdomain);
+
+    const target = await db.serverNode.create({data:{
+      hostname: randomUUID()+'.example.test', ipAddress:'192.0.2.2', environment:'PRODUCTION',
+      isHealthy:true,lastHeartbeatAt:new Date(),
+    }});
+    await service.setDeploymentLimit(target.id,{limit:1,updatedAt:target.updatedAt.toISOString()},admin.id);
+    const queueInput={clientId:conv.convertedClient.id,adminUserId:admin.id,
+      templateName:'commercial-shared-api-isolated-db-v1',targetVersion:'0.1.0',idempotencyKey:randomUUID()};
+    const deployment=await service.queueAllowlistedDeployment(queueInput);
+    expect((await service.queueAllowlistedDeployment(queueInput)).id).toBe(deployment.id);
+    await expect(service.queueAllowlistedDeployment({...queueInput,targetVersion:'0.1.1'})).rejects.toThrow('already used');
+    const assign={serverId:target.id,updatedAt:new Date(deployment.updatedAt).toISOString(),reason:'Isolated test assignment'};
+    await service.allocateDeployment(deployment.id,assign,admin.id);
+    await expect(service.allocateDeployment(deployment.id,assign,admin.id)).rejects.toThrow('Refresh');
+    const next=await service.queueAllowlistedDeployment({...queueInput,idempotencyKey:randomUUID()});
+    await expect(service.allocateDeployment(next.id,{...assign,updatedAt:new Date(next.updatedAt).toISOString()},admin.id)).rejects.toThrow('capacity');
+    const failure=await db.deployment.update({where:{id:deployment.id},data:{status:'FAILED'}});
+    await service.allocateDeployment(deployment.id,{...assign,updatedAt:failure.updatedAt.toISOString()},admin.id);
+    expect(await db.deployment.findUnique({where:{id:deployment.id}})).toMatchObject({retryCount:1,status:'QUEUED',healthCheckPassed:false});
 
     // 3. Nexora Invoice -> Partial Payment -> Overpayment Rejected -> Final Payment -> PAID
     const inv = (await service.createNexoraInvoice({

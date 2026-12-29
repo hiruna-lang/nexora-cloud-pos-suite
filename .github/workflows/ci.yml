@@ -34,8 +34,31 @@ jobs:
       - name: Strict TypeScript typecheck
         run: pnpm typecheck
 
-      - name: Unit, Security & Concurrency Tests
-        run: pnpm test
+      - name: PostgreSQL 16 integration, security and concurrency tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export CONTROL_DB_PASSWORD="$(openssl rand -hex 32)"
+          export TENANT_DB_PASSWORD="$(openssl rand -hex 32)"
+          export SEED_DEMO_PASSWORD="$(openssl rand -hex 32)"
+          export SEED_SUPER_ADMIN_PASSWORD="$(openssl rand -hex 32)"
+          export SEED_SUPER_ADMIN_EMAIL=admin@example.test
+          export CREDENTIALS_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+          for key in CONTROL_DB_PASSWORD TENANT_DB_PASSWORD SEED_DEMO_PASSWORD SEED_SUPER_ADMIN_PASSWORD CREDENTIALS_ENCRYPTION_KEY; do
+            echo "::add-mask::${!key}"
+          done
+          export CONTROL_DATABASE_URL="postgresql://nexora_control:$CONTROL_DB_PASSWORD@127.0.0.1:5432/nexora_control_plane"
+          export DEFAULT_TENANT_DATABASE_URL="postgresql://nexora_tenant_dev:$TENANT_DB_PASSWORD@127.0.0.1:5433/nexora_tenant_demo_restaurant"
+          export TEST_CONTROL_DATABASE_URL="$CONTROL_DATABASE_URL"
+          export TEST_TENANT_DATABASE_URL="$DEFAULT_TENANT_DATABASE_URL"
+          touch .env
+          docker compose config --quiet
+          docker compose up -d --wait postgres-control postgres-tenant
+          pnpm db:migrate
+          pnpm db:seed
+          pnpm test
+          bash infrastructure/backup/check-backup.sh
 
       - name: Production Builds (API + 3 Web Apps)
         run: pnpm build

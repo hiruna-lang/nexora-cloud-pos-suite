@@ -292,7 +292,9 @@ model ServerNode {
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
 
+  deploymentLimit Int?
   deployments Deployment[]
+  events OperationalEvent[]
 
   @@map("servers")
 }
@@ -447,4 +449,58 @@ model AdminAuditLog {
   @@index([createdAt])
   @@index([entityType, entityId])
   @@map("admin_audit_logs")
+}
+
+model OperationalEvent {
+  id          String @id @default(uuid())
+  requestId   String @unique
+  kind        String
+  title       String
+  description String
+  severity    String
+  serverId    String
+  server      ServerNode @relation(fields: [serverId], references: [id])
+  status      String
+  startsAt    DateTime?
+  endsAt      DateTime?
+  createdBy   String
+  version     Int @default(1)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([status, updatedAt])
+  @@index([serverId, updatedAt])
+  @@map("operational_events")
+}
+
+model ManagedDevice {
+  id String @id @default(uuid())
+  tenantId String
+  environment TenantEnvironment
+  branchId String
+  terminalId String
+  printerId String?
+  name String
+  pairingDigest String? @unique
+  pairingExpiresAt DateTime?
+  credentialDigest String? @unique
+  pairedAt DateTime?
+  lastSeenAt DateTime?
+  bridgeVersion String?
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  activity DeviceActivity[]
+  @@index([tenantId,branchId,createdAt])
+  @@map("managed_devices")
+}
+
+model DeviceActivity {
+  id String @id @default(uuid())
+  deviceId String
+  device ManagedDevice @relation(fields:[deviceId], references:[id])
+  actorId String
+  action String
+  createdAt DateTime @default(now())
+  @@index([deviceId,createdAt])
+  @@map("device_activity")
 }

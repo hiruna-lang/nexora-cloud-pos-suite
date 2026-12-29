@@ -1,3 +1,5 @@
+import type { z } from 'zod';
+import { paymentPolicySchema, savePaymentPolicy } from './payment-policy';
 import { Body, Controller, Get, NotFoundException, Param, Patch, Req } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { PERMISSIONS } from '@nexora/permissions';
@@ -10,6 +12,7 @@ import {
 } from '@nexora/validation';
 import {
   CurrentUser,
+  RequireModules,
   RequirePermissions,
 } from '../../common/decorators/auth.decorators';
 import { assertUserBranchAccess } from '../../common/guards/permission-entitlement.guard';
@@ -42,6 +45,19 @@ export class BranchesController {
       orderBy: { effectiveFrom: 'desc' },
     });
     return { branches, settings, taxRules };
+  }
+
+  @Patch(':branchId/payment-methods')
+  @RequireModules('core.pos')
+  @RequirePermissions(PERMISSIONS.SETTINGS_UPDATE)
+  paymentMethods(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('branchId') branchId: string,
+    @Body(new ZodValidationPipe(paymentPolicySchema)) body: z.infer<typeof paymentPolicySchema>,
+  ) {
+    assertUserBranchAccess(user.branchIds, branchId);
+    return savePaymentPolicy(req.tenantDb!, branchId, user.id, body);
   }
 
   @Patch('tenant-settings')
