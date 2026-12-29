@@ -25,6 +25,34 @@ describeControlLive('Live Control-Plane PostgreSQL Suite (Super Admin & Private 
     }
   });
 
+  it('records only one restore attestation and rejects failed artifacts', async () => {
+    const admin = await db.adminUser.findFirstOrThrow({ where: { isActive: true } });
+    const input = {
+      scope: 'CONTROL_PLANE' as const,
+      storageTarget: 's3://example/isolated-test.age',
+      isEncrypted: true as const,
+      checksumSha256: 'a'.repeat(64),
+      sizeBytes: 123,
+    };
+    const failed = await service.recordBackupJob({
+      adminUserId: admin.id,
+      input: { ...input, status: 'FAILED' },
+    });
+    await expect(service.markBackupRestoreVerified(failed.id, admin.id)).rejects.toThrow();
+    const job = await service.recordBackupJob({
+      adminUserId: admin.id,
+      input: { ...input, status: 'VERIFIED' },
+    });
+    const results = await Promise.allSettled([
+      service.markBackupRestoreVerified(job.id, admin.id),
+      service.markBackupRestoreVerified(job.id, admin.id),
+    ]);
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    expect(await db.adminAuditLog.count({
+      where: { entityId: job.id, action: 'BACKUP.RESTORE_DRILL_VERIFIED' },
+    })).toBe(1);
+  });
+
   it('enforces honest readiness gate, runs full Nexora billing & overpayment guard, enforces Healthcare support grant rules, and converts private trials cleanly without copying demo data', async () => {
     const admin = await db.adminUser.findFirstOrThrow({ where: { isActive: true } });
 
