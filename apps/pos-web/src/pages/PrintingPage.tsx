@@ -111,43 +111,42 @@ export function PrintingPage(): React.JSX.Element {
     setFeedback(null);
     try {
       const res = await apiFetch<{
-        job: { id: string };
+
         bridgeUrl: string;
         connectionType: string;
-        bridgePayload: unknown;
+        bridgePayload: { jobId: string };
         html: string;
       }>('/printing/test', {
         method: 'POST',
         body: JSON.stringify({
           branchId: activeBranch?.id,
           profileId: profile?.id,
+          previewOnly: true,
         }),
       });
 
       if (res.connectionType !== 'BROWSER') {
         try {
-          const bridgeRes = await fetch(`${res.bridgeUrl}/print`, {
+          const bridge = new URL(res.bridgeUrl);
+          if (!['127.0.0.1', 'localhost'].includes(bridge.hostname) || bridge.protocol !== 'http:' || bridge.username || bridge.password) {
+            throw new Error('Expected a loopback HTTP bridge');
+          }
+          const bridgeRes = await fetch(`${bridge.origin}/print`, {
             method: 'POST',
+            redirect: 'error',
+            signal: AbortSignal.timeout(5000),
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ ...(res.bridgePayload as Record<string, unknown>), dryRun: true }),
           });
           if (!bridgeRes.ok) throw new Error(`Bridge HTTP ${bridgeRes.status}`);
-          await apiFetch(`/printing/jobs/${res.job.id}/mark-printed`, { method: 'POST' });
-          setFeedback({
-            tone: 'success',
-            text: `Test print encoded & confirmed by local ESC/POS bridge (${res.bridgeUrl}).`,
-          });
-        } catch (bridgeErr) {
-          const msg =
-            bridgeErr instanceof Error ? bridgeErr.message : 'Local print bridge unreachable';
-          await apiFetch(`/printing/jobs/${res.job.id}/mark-failed`, {
-            method: 'POST',
-            body: JSON.stringify({ error: msg }),
-          });
-          setFeedback({
-            tone: 'danger',
-            text: `Bridge dispatch failed (${msg}). Job logged as FAILED for safe retry — preview opened below.`,
-          });
+          const result = await bridgeRes.json();
+          if (result.ok !== true || result.jobId !== res.bridgePayload.jobId ||
+              result.dispatchedToHardware !== false || !Number.isSafeInteger(result.bytesEncoded) || result.bytesEncoded <= 0) {
+            throw new Error('Unexpected bridge response');
+          }
+          setFeedback({tone:'success', text:'Bridge encoded the sample. No hardware dispatch was requested.'});
+        } catch {
+          setFeedback({tone:'danger', text:'Bridge diagnostic failed. Check the local bridge and profile settings.'});
         }
       }
       setTestPreviewHtml(res.html);
@@ -172,7 +171,7 @@ export function PrintingPage(): React.JSX.Element {
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => void runTestPrint()}>
             <Printer className="h-4 w-4" />
-            Browser Test Print
+            Browser Preview
           </Button>
           <Button variant="secondary" onClick={() => setModalOpen(true)}>
             <Plus className="h-4 w-4" />
@@ -213,7 +212,7 @@ export function PrintingPage(): React.JSX.Element {
                   </td>
                   <td className="px-3 py-2 text-right">
                     <Button size="sm" variant="outline" onClick={() => void runTestPrint(p)}>
-                      Test Print
+                      Test Preview
                     </Button>
                   </td>
                 </tr>

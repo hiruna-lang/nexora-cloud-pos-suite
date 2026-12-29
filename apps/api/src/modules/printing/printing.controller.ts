@@ -24,6 +24,7 @@ const testPrintSchema = z
   .object({
     branchId: uuidSchema,
     profileId: uuidSchema.optional(),
+    previewOnly: z.boolean().optional(),
   })
   .strict();
 
@@ -95,7 +96,7 @@ export class PrintingController {
     @Req() req: TenantScopedRequest,
     @CurrentTenant() tenant: TenantContext,
     @CurrentUser() user: AuthenticatedUser,
-    @Body(new ZodValidationPipe(testPrintSchema)) body: { branchId: string; profileId?: string },
+    @Body(new ZodValidationPipe(testPrintSchema)) body: { branchId: string; profileId?: string; previewOnly?: boolean },
   ) {
     assertUserBranchAccess(user.branchIds, body.branchId);
     return this.printingService.createTestPrint({
@@ -103,6 +104,7 @@ export class PrintingController {
       tenant,
       branchId: body.branchId,
       profileId: body.profileId,
+      previewOnly: body.previewOnly,
       actorUserId: user.id,
     });
   }

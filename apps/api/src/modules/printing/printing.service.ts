@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { TenantPrismaClient } from '@nexora/db-tenant';
 import {
@@ -110,12 +111,14 @@ export class PrintingService {
     db: TenantPrismaClient;
     tenant: TenantContext;
     profileId?: string;
+    previewOnly?: boolean;
     branchId: string;
     actorUserId: string;
   }) {
     const profile = params.profileId
-      ? await params.db.printerProfile.findUnique({ where: { id: params.profileId } })
+      ? await params.db.printerProfile.findFirst({ where: { id: params.profileId, branchId: params.branchId, isActive: true } })
       : null;
+    if (params.profileId && !profile) throw new NotFoundException('Active printer unavailable for branch');
     const width: ThermalPaperWidth = profile?.paperWidth === '58mm' ? '58mm' : '80mm';
     const isKot = profile?.role === 'KITCHEN' || profile?.role === 'BAR' || profile?.role === 'DESSERT';
 
@@ -170,12 +173,12 @@ export class PrintingService {
             grandTotalMinor: 10000,
             payments: [{ method: 'CASH', amountMinor: 10000, isManualExternal: false }],
             changeMinor: 0,
-            footerNote: 'Nexora Cloud POS Printer Diagnostic OK',
+            footerNote: 'Nexora Cloud POS Printer Diagnostic Sample',
           },
           width,
         );
 
-    const job = await params.db.printJob.create({
+    const job = params.previewOnly ? null : await params.db.printJob.create({
       data: {
         branchId: params.branchId,
         printerProfileId: profile?.id,
@@ -187,7 +190,7 @@ export class PrintingService {
     });
 
     const bridgePayload: LocalPrintBridgeJob = {
-      jobId: job.id,
+      jobId: job?.id ?? randomUUID(),
       printerProfileName: profile?.name ?? 'BROWSER_DEFAULT',
       paperWidth: width,
       renderMode: profile?.connectionType === 'LOCAL_BRIDGE_RASTER' ? 'HTML_RASTER' : 'ESCPOS_UTF8',
@@ -199,14 +202,14 @@ export class PrintingService {
     await params.db.auditEvent.create({
       data: {
         actorUserId: params.actorUserId,
-        action: 'PRINTER.TEST_QUEUED',
-        entityType: 'PrintJob',
-        entityId: job.id,
+        action: job ? 'PRINTER.TEST_QUEUED' : 'PRINTER.PREVIEW_REQUESTED',
+        entityType: job ? 'PrintJob' : 'Branch',
+        entityId: job?.id ?? params.branchId,
       },
     });
 
     return {
-      job: serializeSafeJson(job),
+      job: job ? serializeSafeJson(job) : null,
       bridgeUrl: profile?.bridgeUrl ?? 'http://127.0.0.1:9100',
       connectionType: profile?.connectionType ?? 'BROWSER',
       bridgePayload,

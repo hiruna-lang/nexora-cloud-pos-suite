@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  upsertPrinterProfileSchema,
   recordBackupJobSchema,
   autoPartSearchSchema,
   checkoutSaleSchema,
@@ -79,4 +80,13 @@ describe('encrypted backup evidence', () => {
     expect(recordBackupJobSchema.safeParse({...base,scope:'TENANT_DB'}).success).toBe(false);
     expect(recordBackupJobSchema.safeParse({...base,status:'VERIFIED',checksumSha256:'a'.repeat(64),sizeBytes:3}).success).toBe(true);
   });
+});
+
+it('limits bridge URLs to loopback origins', () => {
+  const schema = upsertPrinterProfileSchema.shape.bridgeUrl;
+  expect(schema.safeParse('http://localhost:9100').success).toBe(true);
+  expect(schema.safeParse('http://127.0.0.1:9100').success).toBe(true);
+  expect(schema.safeParse('http://localhost.example.org').success).toBe(false);
+  expect(schema.safeParse('http://localhost@other.example.org').success).toBe(false);
+  expect(schema.safeParse('invalid').success).toBe(false);
 });

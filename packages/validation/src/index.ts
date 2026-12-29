@@ -355,7 +355,12 @@ export const upsertPrinterProfileSchema = z
       .string()
       .trim()
       .url()
-      .refine((u) => u.startsWith('http://127.0.0.1') || u.startsWith('http://localhost'), {
+      .refine((u) => {
+        if (!URL.canParse(u)) return false;
+        const url = new URL(u);
+        return url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname)
+          && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash;
+      }, {
         message: 'Local print bridge URL must bind to 127.0.0.1 or localhost only',
       })
       .default('http://127.0.0.1:9100'),
