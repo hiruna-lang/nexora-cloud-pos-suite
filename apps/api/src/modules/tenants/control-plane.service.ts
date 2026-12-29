@@ -743,45 +743,55 @@ export class ControlPlaneService {
   }
 
   async recordBackupJob(params: { input: RecordBackupJobInput; adminUserId: string }) {
-    const job = await this.db.backupJob.create({
-      data: {
-        clientId: params.input.clientId,
-        scope: params.input.scope,
-        storageTarget: params.input.storageTarget,
-        isEncrypted: params.input.isEncrypted,
-        checksumSha256: params.input.checksumSha256,
-        sizeBytes: params.input.sizeBytes !== undefined ? BigInt(params.input.sizeBytes) : null,
-        status: params.input.status,
-        errorSummary: params.input.errorSummary,
-        completedAt: params.input.status === 'RUNNING' ? null : new Date(),
-      },
+    return this.db.$transaction(async (tx) => {
+      const job = await tx.backupJob.create({
+        data: {
+          clientId: params.input.clientId,
+          scope: params.input.scope,
+          storageTarget: params.input.storageTarget,
+          isEncrypted: params.input.isEncrypted,
+          checksumSha256: params.input.checksumSha256,
+          sizeBytes: params.input.sizeBytes !== undefined ? BigInt(params.input.sizeBytes) : null,
+          status: params.input.status,
+          errorSummary: params.input.errorSummary,
+          completedAt: params.input.status === 'RUNNING' ? null : new Date(),
+        },
+      });
+      await tx.adminAuditLog.create({
+        data: {
+          adminUserId: params.adminUserId,
+          action: 'BACKUP.RECORDED',
+          entityType: 'BackupJob',
+          entityId: job.id,
+          metadata: { scope: job.scope, status: job.status, isEncrypted: job.isEncrypted },
+        },
+      });
+      return serializeSafeJson(job);
     });
-    await this.db.adminAuditLog.create({
-      data: {
-        adminUserId: params.adminUserId,
-        action: 'BACKUP.RECORDED',
-        entityType: 'BackupJob',
-        entityId: job.id,
-        metadata: { scope: job.scope, status: job.status, isEncrypted: job.isEncrypted },
-      },
-    });
-    return serializeSafeJson(job);
   }
 
   async markBackupRestoreVerified(backupId: string, adminUserId: string) {
-    const job = await this.db.backupJob.update({
-      where: { id: backupId },
-      data: { restoreVerifiedAt: new Date(), status: 'VERIFIED' },
+    return this.db.$transaction(async (tx) => {
+      const result = await tx.backupJob.updateMany({
+        where: { id: backupId, status: 'VERIFIED', isEncrypted: true, restoreVerifiedAt: null,
+          checksumSha256: { not: null }, sizeBytes: { gt: 0n } },
+        data: { restoreVerifiedAt: new Date() },
+      });
+      if (!result.count) throw new ConflictException('Backup lacks verified evidence or already has a drill.');
+      const job = await tx.backupJob.findUniqueOrThrow({ where: { id: backupId } });
+      if (!/^[a-f0-9]{64}$/i.test(job.checksumSha256 ?? '')) {
+        throw new ConflictException('Invalid backup checksum.');
+      }
+      await tx.adminAuditLog.create({
+        data: {
+          adminUserId,
+          action: 'BACKUP.RESTORE_DRILL_VERIFIED',
+          entityType: 'BackupJob',
+          entityId: job.id,
+        },
+      });
+      return serializeSafeJson(job);
     });
-    await this.db.adminAuditLog.create({
-      data: {
-        adminUserId,
-        action: 'BACKUP.RESTORE_DRILL_VERIFIED',
-        entityType: 'BackupJob',
-        entityId: job.id,
-      },
-    });
-    return serializeSafeJson(job);
   }
 
   async listSoftwareReleases() {

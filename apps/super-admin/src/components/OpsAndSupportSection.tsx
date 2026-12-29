@@ -31,24 +31,24 @@ export function InfrastructureAndReleasesSection(): React.JSX.Element {
   const [feedback, setFeedback] = React.useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
 
   const [srvForm, setSrvForm] = React.useState({
-    hostname: 'vps-cmb-01.nexorapos.lk',
-    ipAddress: '10.10.0.10',
-    tier: 'KVM 1',
-    cpuPercent: '24',
-    memoryPercent: '48',
-    storagePercent: '35',
-    activeDbConns: '12',
+    hostname: '',
+    ipAddress: '',
+    tier: '',
+    cpuPercent: '',
+    memoryPercent: '',
+    storagePercent: '',
+    activeDbConns: '',
   });
   const [bakForm, setBakForm] = React.useState({
     scope: 'CONTROL_PLANE' as 'CONTROL_PLANE' | 'TENANT_DB',
-    storageTarget: 's3://nexora-offsite-backups-lk/control-plane/',
-    status: 'VERIFIED' as 'VERIFIED' | 'FAILED',
+    storageTarget: '',
+    status: '' as '' | 'VERIFIED' | 'FAILED', clientId: '', checksum: '', bytes: '',
   });
   const [relForm, setRelForm] = React.useState({
-    version: '0.2.0',
-    gitTag: 'v0.2.0',
-    releaseNotes: 'Universal POS Core, Restaurant POS & Super Admin Control Centre',
-    migrationTag: '20261223000000_init',
+    version: '',
+    gitTag: '',
+    releaseNotes: '',
+    migrationTag: '',
   });
 
   const serversQuery = useQuery({
@@ -147,10 +147,14 @@ export function InfrastructureAndReleasesSection(): React.JSX.Element {
           storageTarget: bakForm.storageTarget.trim(),
           isEncrypted: true,
           status: bakForm.status,
+          clientId: bakForm.scope === 'TENANT_DB' ? bakForm.clientId.trim() : undefined,
+          checksumSha256: bakForm.status === 'VERIFIED' ? bakForm.checksum.trim() : undefined,
+          sizeBytes: bakForm.status === 'VERIFIED' ? Number(bakForm.bytes) : undefined,
         }),
       }),
     onSuccess: async () => {
       setBackupModal(false);
+      setBakForm({scope:'CONTROL_PLANE',status:'',clientId:'',storageTarget:'',checksum:'',bytes:''});
       setFeedback({ tone: 'success', text: 'Encrypted off-server backup job logged.' });
       await qc.invalidateQueries({ queryKey: ['cp-backups'] });
       await qc.invalidateQueries({ queryKey: ['cp-overview'] });
@@ -159,6 +163,7 @@ export function InfrastructureAndReleasesSection(): React.JSX.Element {
   });
 
   const verifyRestoreMutation = useMutation({
+    onError: () => setFeedback({tone:'danger',text:'Restore attestation failed. Check artifact evidence and permissions.'}),
     mutationFn: (backupId: string) =>
       adminFetch(`/control-plane/backups/${backupId}/verify-restore`, { method: 'POST' }),
     onSuccess: async () => {
@@ -260,7 +265,7 @@ export function InfrastructureAndReleasesSection(): React.JSX.Element {
                       {b.restoreVerifiedAt ? (
                         <span className="text-emerald-700 font-medium">Verified</span>
                       ) : (
-                        <Button size="sm" variant="outline" onClick={() => verifyRestoreMutation.mutate(b.id)}>
+                        <Button size="sm" variant="outline" disabled={b.status !== 'VERIFIED' || !b.isEncrypted || verifyRestoreMutation.isPending} onClick={() => { if (window.confirm('Confirm a successful isolated restore drill for ' + b.storageTarget + '? This records your attestation.')) verifyRestoreMutation.mutate(b.id); }}>
                           Verify Restore
                         </Button>
                       )}
@@ -339,8 +344,9 @@ export function InfrastructureAndReleasesSection(): React.JSX.Element {
         </Card>
       </div>
 
-      <Modal open={serverModal} title="Update VPS Node Telemetry" onClose={() => setServerModal(false)} footer={<><Button variant="outline" onClick={() => setServerModal(false)}>Cancel</Button><Button variant="secondary" onClick={() => saveServerMutation.mutate()}>Save Node</Button></>}>
+      <Modal open={serverModal} title="Update VPS Node Telemetry" onClose={() => setServerModal(false)} footer={<><Button variant="outline" onClick={() => setServerModal(false)}>Cancel</Button><Button variant="secondary" disabled={saveServerMutation.isPending || Object.values(srvForm).some(v => !v.trim()) || [srvForm.cpuPercent,srvForm.memoryPercent,srvForm.storagePercent,srvForm.activeDbConns].some(v => !Number.isFinite(Number(v)))} onClick={() => saveServerMutation.mutate()}>Save Node</Button></>}>
         <div className="grid grid-cols-2 gap-3 text-xs">
+          <Input aria-label="Server tier" placeholder="Server tier" value={srvForm.tier} onChange={e => setSrvForm({...srvForm,tier:e.target.value})} />
           <div><Label required>Hostname</Label><Input value={srvForm.hostname} onChange={(e) => setSrvForm((s) => ({ ...s, hostname: e.target.value }))} /></div>
           <div><Label required>IP Address</Label><Input value={srvForm.ipAddress} onChange={(e) => setSrvForm((s) => ({ ...s, ipAddress: e.target.value }))} /></div>
           <div><Label>CPU %</Label><Input value={srvForm.cpuPercent} onChange={(e) => setSrvForm((s) => ({ ...s, cpuPercent: e.target.value }))} /></div>
@@ -350,7 +356,7 @@ export function InfrastructureAndReleasesSection(): React.JSX.Element {
         </div>
       </Modal>
 
-      <Modal open={backupModal} title="Record Encrypted Off-Server Backup" onClose={() => setBackupModal(false)} footer={<><Button variant="outline" onClick={() => setBackupModal(false)}>Cancel</Button><Button variant="secondary" onClick={() => saveBackupMutation.mutate()}>Log Backup</Button></>}>
+      <Modal open={backupModal} title="Record Encrypted Off-Server Backup" onClose={() => setBackupModal(false)} footer={<><Button variant="outline" onClick={() => setBackupModal(false)}>Cancel</Button><Button variant="secondary" disabled={!bakForm.status || saveBackupMutation.isPending} onClick={() => saveBackupMutation.mutate()}>Log Backup</Button></>}>
         <div className="space-y-3 text-xs">
           <div>
             <Label>Scope</Label>
@@ -359,6 +365,16 @@ export function InfrastructureAndReleasesSection(): React.JSX.Element {
               <option value="TENANT_DB">TENANT_DB</option>
             </select>
           </div>
+          {bakForm.scope === 'TENANT_DB' && <Input aria-label="Client UUID" placeholder="Client UUID" value={bakForm.clientId} onChange={e => setBakForm({...bakForm,clientId:e.target.value})} />}
+          <select aria-label="Encrypted artifact status" value={bakForm.status} onChange={e => setBakForm({...bakForm,status:e.target.value as typeof bakForm.status})}>
+            <option value="">Select artifact status...</option>
+            <option value="FAILED">Failed</option>
+            <option value="VERIFIED">Encrypted artifact checksum verified</option>
+          </select>
+          {bakForm.status === 'VERIFIED' && <>
+            <Input aria-label="SHA-256" placeholder="SHA-256" value={bakForm.checksum} onChange={e => setBakForm({...bakForm,checksum:e.target.value})} />
+            <Input aria-label="Encrypted bytes" placeholder="Encrypted bytes" value={bakForm.bytes} onChange={e => setBakForm({...bakForm,bytes:e.target.value})} />
+          </>}
           <div><Label required>Off-Server Encrypted Target</Label><Input value={bakForm.storageTarget} onChange={(e) => setBakForm((b) => ({ ...b, storageTarget: e.target.value }))} /></div>
         </div>
       </Modal>
@@ -369,6 +385,7 @@ export function InfrastructureAndReleasesSection(): React.JSX.Element {
             <div><Label required>Version (SemVer)</Label><Input value={relForm.version} onChange={(e) => setRelForm((r) => ({ ...r, version: e.target.value }))} /></div>
             <div><Label required>Git Tag</Label><Input value={relForm.gitTag} onChange={(e) => setRelForm((r) => ({ ...r, gitTag: e.target.value }))} /></div>
           </div>
+          <Input aria-label="Migration tag" placeholder="Migration tag (optional)" value={relForm.migrationTag} onChange={e => setRelForm({...relForm,migrationTag:e.target.value})} />
           <div><Label required>Release Notes</Label><Input value={relForm.releaseNotes} onChange={(e) => setRelForm((r) => ({ ...r, releaseNotes: e.target.value }))} /></div>
         </div>
       </Modal>
@@ -426,7 +443,7 @@ export function SupportTicketsAndGrantsSection(): React.JSX.Element {
       adminFetch('/control-plane/support/tickets', {
         method: 'POST',
         body: JSON.stringify({
-          clientId: tForm.clientId || clientsQuery.data?.items[0]?.id,
+          clientId: tForm.clientId,
           subject: tForm.subject.trim(),
           description: tForm.description.trim(),
           priority: tForm.priority,
@@ -569,11 +586,12 @@ export function SupportTicketsAndGrantsSection(): React.JSX.Element {
         </CardContent>
       </Card>
 
-      <Modal open={ticketModal} title="Open Support Ticket" onClose={() => setTicketModal(false)} footer={<><Button variant="outline" onClick={() => setTicketModal(false)}>Cancel</Button><Button variant="secondary" disabled={!tForm.subject.trim()} onClick={() => createTicketMutation.mutate()}>Create Ticket</Button></>}>
+      <Modal open={ticketModal} title="Open Support Ticket" onClose={() => setTicketModal(false)} footer={<><Button variant="outline" onClick={() => setTicketModal(false)}>Cancel</Button><Button variant="secondary" disabled={!tForm.clientId || createTicketMutation.isPending || !tForm.subject.trim()} onClick={() => createTicketMutation.mutate()}>Create Ticket</Button></>}>
         <div className="space-y-3 text-xs">
           <div>
             <Label required>Client</Label>
-            <select className="h-9 w-full rounded border border-slate-300 px-2 text-sm bg-white" value={tForm.clientId || clientsQuery.data?.items[0]?.id || ''} onChange={(e) => setTForm((f) => ({ ...f, clientId: e.target.value }))}>
+            <select className="h-9 w-full rounded border border-slate-300 px-2 text-sm bg-white" value={tForm.clientId || ''} onChange={(e) => setTForm((f) => ({ ...f, clientId: e.target.value }))}>
+              <option value="">Select client...</option>
               {(clientsQuery.data?.items ?? []).map((c) => (<option key={c.id} value={c.id}>{c.referenceCode} — {c.businessName}</option>))}
             </select>
           </div>
