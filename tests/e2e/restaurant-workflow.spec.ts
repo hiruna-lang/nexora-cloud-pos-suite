@@ -233,6 +233,8 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     });
     await page.getByRole('link', { name: 'IMEI Devices, Trade-ins & Warranty' }).click();
     await expect(page.getByText('IMEI Devices, Trade-Ins & Warranties')).toBeVisible();
+    await page.getByLabel('Warranty search').fill('no-such-warranty-browser-test');
+    await expect(page.getByText('No matching warranties.')).toBeVisible();
 
     await page.getByRole('link', { name: 'Repair Job Cards & Parts' }).click();
     await expect(page.getByText('Repair Job Cards & Profitability')).toBeVisible();
@@ -252,6 +254,10 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     });
     await page.getByRole('link', { name: 'OEM & Vehicle Fitment' }).click();
     await expect(page.getByText('OEM Spare Parts, Verified Fitment & Core Deposits')).toBeVisible();
+    const response=page.waitForResponse(r=>r.url().includes('/auto-parts/reports/analytics'));
+    await page.getByRole('button',{name:'View report'}).click();
+    expect((await response).ok()).toBe(true);
+    await expect(page.getByRole('columnheader',{name:'Line margin'})).toBeVisible();
   });
 
   test('Product 13 Bookshop POS: ISBN Catalogue, Booklists & Segregated Publisher Consignment', async ({

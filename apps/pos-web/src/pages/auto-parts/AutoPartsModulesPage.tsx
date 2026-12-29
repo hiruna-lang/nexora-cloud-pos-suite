@@ -1,3 +1,4 @@
+import { PartsReport } from './PartsReport';
 import * as React from 'react';
 import { formatCurrencyMinor, parseMajorToMinor } from '@nexora/money';
 import {
@@ -17,7 +18,7 @@ import { useSession } from '../../context/SessionContext';
 import { apiFetch } from '../../lib/api';
 
 export function AutoPartsFitmentPage(): React.JSX.Element {
-  const { session } = useSession();
+  const { session, activeBranch } = useSession();
   const qc = useQueryClient();
   const currency = session?.tenant.currencyCode ?? 'LKR';
   const [query, setQuery] = React.useState('');
@@ -163,6 +164,7 @@ export function AutoPartsFitmentPage(): React.JSX.Element {
       setFeedback({ tone: 'success', text: 'Core returned and refundable deposit credited.' });
       await qc.invalidateQueries({ queryKey: ['auto-parts-cores'] });
     },
+    onError:(e)=>setFeedback({tone:'danger',text:e.message}),
   });
 
   return (
@@ -183,6 +185,7 @@ export function AutoPartsFitmentPage(): React.JSX.Element {
 
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
+      {activeBranch && session?.user.permissions.includes('reports.read') && <PartsReport key={activeBranch.id} branchId={activeBranch.id} currency={currency}/>}
       <Card>
         <CardContent className="p-3 grid grid-cols-1 md:grid-cols-5 gap-2">
           <Input
@@ -310,7 +313,7 @@ export function AutoPartsFitmentPage(): React.JSX.Element {
                       <Button
                         size="sm"
                         variant="secondary"
-                        onClick={() => returnCoreMutation.mutate(c.id)}
+                        onClick={() => {if(window.confirm('Return this core and credit the deposit to the customer account?')) returnCoreMutation.mutate(c.id)}}
                       >
                         Return Core &amp; Refund
                       </Button>

@@ -64,8 +64,21 @@ export function MobileDevicesPage(): React.JSX.Element {
       >(`/mobile/serials?search=${encodeURIComponent(search)}`),
   });
 
+  const [warrantySearch,setWarrantySearch]=React.useState('');
+  const [claimId,setClaimId]=React.useState('');
+  const [notes,setNotes]=React.useState('');
+  const [certificate,setCertificate]=React.useState('');
+  const claim=useMutation({
+    mutationFn:()=>apiFetch('/mobile/warranties/'+claimId+'/claim',{method:'POST',body:JSON.stringify({status:'CLAIMED',claimNotes:notes.trim()})}),
+    onSuccess:async()=>{setClaimId('');setNotes('');setFeedback({tone:'success',text:'Warranty claim recorded.'});await qc.invalidateQueries({queryKey:['mobile-warranties']});},
+  });
+  const preview=useMutation({
+    mutationFn:(id:string)=>apiFetch<{html:string}>('/mobile/warranties/'+id+'/certificate'),
+    onSuccess:data=>setCertificate(data.html),
+    onError:e=>setFeedback({tone:'danger',text:e.message}),
+  });
   const warrantiesQuery = useQuery({
-    queryKey: ['mobile-warranties'],
+    queryKey: ['mobile-warranties',session?.tenant.tenantId,session?.user.id,warrantySearch],
     queryFn: () =>
       apiFetch<
         Array<{
@@ -76,7 +89,7 @@ export function MobileDevicesPage(): React.JSX.Element {
           expiresAt: string;
           status: string;
         }>
-      >('/mobile/warranties'),
+      >('/mobile/warranties?'+new URLSearchParams({search:warrantySearch})),
   });
 
   const tradeInsQuery = useQuery({
@@ -258,6 +271,21 @@ export function MobileDevicesPage(): React.JSX.Element {
         <Card>
           <CardHeader>
             <CardTitle>Active &amp; Claimed Warranties ({warrantiesQuery.data?.length ?? 0})</CardTitle>
+            <Input aria-label="Warranty search" placeholder="Warranty number or serial" value={warrantySearch} onChange={e=>setWarrantySearch(e.target.value)}/>
+            {warrantiesQuery.isLoading&&<p>Loading warranties?</p>}
+            {warrantiesQuery.error&&<p role="alert">{warrantiesQuery.error.message}</p>}
+            {warrantiesQuery.data?.length===0&&<p>No matching warranties.</p>}
+            <Modal title="Warranty certificate" open={!!certificate} onClose={()=>setCertificate('')}>
+              <iframe sandbox="" className="h-96 w-full" title="Certificate preview" srcDoc={certificate}/>
+            </Modal>
+            <Modal title="Record warranty claim" open={!!claimId} onClose={()=>{setClaimId('');setNotes('');}}>
+              <form className="space-y-3" onSubmit={e=>{e.preventDefault();if(window.confirm('Record this warranty claim?'))claim.mutate();}}>
+                <p>Describe the issue without including unlock codes or passwords.</p>
+                <textarea required aria-label="Claim notes" minLength={3} maxLength={400} className="w-full rounded border p-2" value={notes} onChange={e=>setNotes(e.target.value)}/>
+                {claim.error&&<p role="alert">{claim.error.message}</p>}
+                <Button type="submit" disabled={claim.isPending||notes.trim().length<3}>Record claim</Button>
+              </form>
+            </Modal>
           </CardHeader>
           <CardContent className="p-0 overflow-x-auto">
             <table className="w-full text-xs">
@@ -267,6 +295,7 @@ export function MobileDevicesPage(): React.JSX.Element {
                   <th className="px-3 py-2 text-left">IMEI / Ref</th>
                   <th className="px-3 py-2 text-left">Expires</th>
                   <th className="px-3 py-2 text-left">Status</th>
+                  <th className="px-3 text-left">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
@@ -279,6 +308,10 @@ export function MobileDevicesPage(): React.JSX.Element {
                       <Badge tone={w.status === 'ACTIVE' ? 'success' : 'neutral'}>
                         {w.status}
                       </Badge>
+                    </td>
+                    <td className="px-2 py-1">
+                      {session?.user.permissions.includes('print.execute')&&<Button size="sm" variant="outline" disabled={preview.isPending} onClick={()=>preview.mutate(w.id)}>Certificate</Button>}
+                      {w.status==='ACTIVE'&&Date.parse(w.expiresAt)>Date.now()&&session?.user.permissions.includes('sales.return.create')&&<Button size="sm" onClick={()=>{claim.reset();setNotes('');setClaimId(w.id);}}>Claim</Button>}
                     </td>
                   </tr>
                 ))}

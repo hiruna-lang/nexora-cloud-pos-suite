@@ -540,46 +540,45 @@ export class MobileService {
     });
   }
 
-  async listWarranties(db: TenantPrismaClient, search?: string) {
-    const q = search?.trim();
-    return db.warrantyRecord.findMany({
-      where: q
-        ? {
-            OR: [
-              { warrantyNumber: { contains: q, mode: 'insensitive' } },
-              { serialOrRef: { contains: q, mode: 'insensitive' } },
-            ],
-          }
-        : undefined,
-      orderBy: { createdAt: 'desc' },
-      take: 100,
-    });
+  async listWarranties(db: TenantPrismaClient, branchIds: readonly string[], search?: string) {
+    if (!branchIds.length) return [];
+    const q = search?.trim() ?? '';
+    return db.$queryRaw<Array<{id:string;warrantyNumber:string;serialOrRef:string|null;startsAt:Date;expiresAt:Date;status:string}>>`
+      SELECT w.id, w."warrantyNumber", w."serialOrRef", w."startsAt", w."expiresAt", w.status
+      FROM warranty_records w JOIN sales s ON s.id=w."saleId"
+      WHERE s."branchId" = ANY(${[...branchIds]}::text[])
+      AND (strpos(lower(w."warrantyNumber"), lower(${q})) > 0 OR strpos(lower(w."serialOrRef"), lower(${q})) > 0)
+      ORDER BY w."createdAt" DESC LIMIT 100
+    `;
   }
 
   async processWarrantyClaim(params: {
     db: TenantPrismaClient;
     warrantyId: string;
     input: WarrantyClaimInput;
+    branchIds: readonly string[];
     actorUserId: string;
   }) {
     this.assertNoPlaintextPasscode(params.input.claimNotes, 'Warranty claim notes');
 
     return params.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM warranty_records WHERE id=${params.warrantyId} FOR UPDATE`;
       const warranty = await tx.warrantyRecord.findUnique({ where: { id: params.warrantyId } });
       if (!warranty) {
         throw new NotFoundException({ code: 'WARRANTY_NOT_FOUND', message: 'Warranty record not found' });
       }
-      if (warranty.status === 'EXPIRED') {
+      const sale=await tx.sale.findFirst({where:{id:warranty.saleId,branchId:{in:[...params.branchIds]}}, select:{branchId:true,status:true}});
+      if(!sale) throw new NotFoundException('Warranty not found');
+      if(sale.status!=='COMPLETED') throw new ConflictException('Sale no longer eligible');
+      if(params.input.status==='EXPIRED'||Boolean(params.input.replacementSerialId)!==(params.input.status==='REPLACED'))
+        throw new BadRequestException('Select claim or provide a replacement serial');
+      if (warranty.status !== 'ACTIVE' && !(warranty.status==='CLAIMED' && params.input.status==='REPLACED')) {
         throw new ConflictException({
           code: 'WARRANTY_NOT_ELIGIBLE',
           message: `Warranty is in status ${warranty.status}`,
         });
       }
       if (warranty.expiresAt.getTime() < Date.now()) {
-        await tx.warrantyRecord.update({
-          where: { id: warranty.id },
-          data: { status: 'EXPIRED' },
-        });
         throw new ConflictException({
           code: 'WARRANTY_EXPIRED',
           message: 'Warranty period has expired.',
@@ -602,6 +601,8 @@ export class MobileService {
             message: 'Replacement serialised device is not IN_STOCK.',
           });
         }
+        if(rep.variantId!==warranty.variantId || !(await tx.warehouse.findFirst({where:{id:rep.warehouseId,branchId:sale.branchId}})))
+          throw new ConflictException('Replacement must match the sold variant and branch');
         await tx.inventorySerial.update({
           where: { id: rep.id },
           data: { status: 'SOLD', customerId: warranty.customerId, soldAt: new Date() },
@@ -640,9 +641,9 @@ export class MobileService {
     });
   }
 
-  async renderWarrantyCertificateHtml(db: TenantPrismaClient, warrantyId: string, isDemo: boolean) {
+  async renderWarrantyCertificateHtml(db: TenantPrismaClient, warrantyId: string, isDemo: boolean, branchIds: readonly string[]) {
     const warranty = await db.warrantyRecord.findUnique({ where: { id: warrantyId } });
-    if (!warranty) {
+    if (!warranty || !(await db.sale.findFirst({where:{id:warranty.saleId,branchId:{in:[...branchIds]}},select:{id:true}}))) {
       throw new NotFoundException({ code: 'WARRANTY_NOT_FOUND', message: 'Warranty not found' });
     }
     const [settings, variant, customer] = await Promise.all([
