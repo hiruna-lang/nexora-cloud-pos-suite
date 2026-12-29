@@ -36,8 +36,9 @@ export class PrintingController {
 
   @Get('profiles')
   @RequirePermissions(PERMISSIONS.PRINT_EXECUTE)
-  profiles(@Req() req: TenantScopedRequest, @Query('branchId') branchId?: string) {
-    return this.printingService.listProfiles(req.tenantDb!, branchId);
+  profiles(@CurrentUser() user: AuthenticatedUser, @Req() req: TenantScopedRequest, @Query('branchId') branchId?: string) {
+    if (branchId !== undefined) assertUserBranchAccess(user.branchIds, branchId);
+    return this.printingService.listProfiles(req.tenantDb!, branchId ? [branchId] : user.branchIds);
   }
 
   @Post('profiles')
@@ -58,26 +59,28 @@ export class PrintingController {
   @Get('jobs')
   @RequirePermissions(PERMISSIONS.PRINT_EXECUTE)
   jobs(
+    @CurrentUser() user: AuthenticatedUser,
     @Req() req: TenantScopedRequest,
     @Query('status') status?: 'QUEUED' | 'PRINTED' | 'FAILED',
   ) {
-    return this.printingService.listJobs(req.tenantDb!, status);
+    return this.printingService.listJobs(req.tenantDb!, user.branchIds, status);
   }
 
   @Post('jobs/:jobId/mark-printed')
   @RequirePermissions(PERMISSIONS.PRINT_EXECUTE)
-  markPrinted(@Req() req: TenantScopedRequest, @Param('jobId') jobId: string) {
-    return this.printingService.markPrinted(req.tenantDb!, jobId);
+  markPrinted(@CurrentUser() user: AuthenticatedUser, @Req() req: TenantScopedRequest, @Param('jobId') jobId: string) {
+    return this.printingService.markPrinted(req.tenantDb!, user.branchIds, jobId);
   }
 
   @Post('jobs/:jobId/mark-failed')
   @RequirePermissions(PERMISSIONS.PRINT_EXECUTE)
   markFailed(
+    @CurrentUser() user: AuthenticatedUser,
     @Req() req: TenantScopedRequest,
     @Param('jobId') jobId: string,
     @Body(new ZodValidationPipe(markFailedSchema)) body: { error: string },
   ) {
-    return this.printingService.markFailed(req.tenantDb!, jobId, body.error);
+    return this.printingService.markFailed(req.tenantDb!, user.branchIds, jobId, body.error);
   }
 
   @Post('jobs/:jobId/retry')
@@ -87,7 +90,7 @@ export class PrintingController {
     @CurrentUser() user: AuthenticatedUser,
     @Param('jobId') jobId: string,
   ) {
-    return this.printingService.retryJob(req.tenantDb!, jobId, user.id);
+    return this.printingService.retryJob(req.tenantDb!, user.branchIds, jobId, user.id);
   }
 
   @Post('test')

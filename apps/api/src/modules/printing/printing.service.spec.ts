@@ -18,6 +18,18 @@ describe('printer diagnostics', () => {
     previewOnly: true,
   };
 
+  it('scopes queue reads and updates to server-authorized branches', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const findUnique = jest.fn().mockResolvedValue(null);
+    const db = { printJob: { findMany, findUnique } } as unknown as TenantPrismaClient;
+    await service.listJobs(db, ['allowed']);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { branchId: { in: ['allowed'] }, status: undefined },
+    }));
+    await expect(service.markPrinted(db, [], 'other')).rejects.toThrow();
+    expect(findUnique).toHaveBeenCalledWith({ where: { id: 'other', branchId: { in: [] } } });
+  });
+
   it('does not enqueue previews', async () => {
     const result = await service.createTestPrint(args);
     expect(result.job).toBeNull();
