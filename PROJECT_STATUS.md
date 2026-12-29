@@ -64,3 +64,7 @@
 3. **Physical POS Hardware Matrix**: Validate 58mm/80mm USB/LAN ESC/POS receipt printers, kitchen printers, cash drawers, barcode label printers, HID barcode scanners, and weighing scales via `apps/print-bridge`.
 4. **Sri Lankan Payment Gateway & Notification Providers**: Integrate and webhook-verify approved Card/LankaQR merchant providers and opt-in SMS/SMTP services (until then, external card/QR payments remain transparently recorded as `MANUAL_EXTERNAL`).
 5. **Healthcare Clinical, Pharmacy & PDPA Sign-Off**: Complete all sign-offs in `docs/requirements/HEALTHCARE_CLINICAL_QUESTIONNAIRE.md` before accepting any real patient record in Pharmacy POS or Clinic & Dispensary Management.
+
+## Shalinda ? 29/12/2026 ? IN_PROGRESS
+
+See [20-page audit and remaining work](docs/requirements/SHALINDA_AUDIT.md). SA-18/21/22/24, POS-24, ELE-01/02/03 and AUT-01 received targeted fixes. Lint, type checking, builds and 54 non-database tests passed. PostgreSQL 16 image download stalled. Database and browser acceptance, physical hardware, provider and recovery gates remain open. No readiness changes.

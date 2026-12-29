@@ -27,3 +27,7 @@
 | `OPS-001`, `QA-001` | Ops & Performance | Staging Hostinger KVM 1 VPS k6 Load Benchmark (50k Variants / 1M Sale Lines), Physical Printer/Scale Testing, Off-Server Encrypted Backup Restore Drill | N/A | Scripts Ready + Local 400-Req Dev Probe Measured | N/A | Local probe measured (`0` errors); staging KVM 1 k6 & physical hardware drills pending | `BLOCKED` |
 
 > `*` Card & LankaQR remain `MANUAL_EXTERNAL` until an approved Sri Lankan payment gateway is integrated and webhook-verified.
+
+## Shalinda ? 29/12/2026 ? IN_PROGRESS
+
+See [20-page audit and remaining work](SHALINDA_AUDIT.md). SA-18/21/22/24, POS-24, ELE-01/02/03 and AUT-01 received targeted fixes. Lint, type checking, builds and 54 non-database tests passed. PostgreSQL 16 image download stalled. Database and browser acceptance, physical hardware, provider and recovery gates remain open. No readiness changes.
