@@ -345,7 +345,6 @@ export function BookshopConsignmentPage(): React.JSX.Element {
   const suppliersQuery = useQuery({
     queryKey: ['bookshop-suppliers'],
     queryFn: () => apiFetch<Array<{ id: string; name: string }>>('/purchasing/suppliers'),
-    enabled: receiveModal,
   });
 
   const productsQuery = useQuery({
@@ -354,7 +353,6 @@ export function BookshopConsignmentPage(): React.JSX.Element {
       apiFetch<{ items: Array<{ variants: Array<{ id: string; name: string; sku: string }> }> }>(
         '/products?pageSize=100',
       ),
-    enabled: receiveModal,
   });
 
   const receiveMutation = useMutation({
@@ -547,7 +545,15 @@ export function BookshopConsignmentPage(): React.JSX.Element {
             <Button variant="secondary" size="sm" onClick={() => setReceiveModal(false)}>
               Cancel
             </Button>
-            <Button size="sm" disabled={receiveMutation.isPending} onClick={() => receiveMutation.mutate()}>
+            <Button
+              size="sm"
+              disabled={
+                receiveMutation.isPending ||
+                (!form.supplierId && !suppliersQuery.data?.[0]?.id) ||
+                (!form.variantId && !productsQuery.data?.items[0]?.variants[0]?.id)
+              }
+              onClick={() => receiveMutation.mutate()}
+            >
               Record Consignment
             </Button>
           </div>
