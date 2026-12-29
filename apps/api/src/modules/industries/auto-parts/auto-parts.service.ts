@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { TenantPrismaClient } from '@nexora/db-tenant';
-import { parseQuantityScaled } from '@nexora/money';
+import { parseQuantityScaled, formatQuantityScaled, multiplyMinorByQuantity, toSafeNumber } from '@nexora/money';
 import type {
   AddVehicleFitmentInput,
   CreateCoreExchangeInput,
@@ -83,34 +83,36 @@ export class AutoPartsService {
       throw new NotFoundException({ code: 'PART_SPEC_NOT_FOUND', message: 'Auto part specification not found' });
     }
 
-    const fitment = await params.db.vehicleFitment.create({
-      data: {
-        autoPartSpecId: spec.id,
-        make: params.input.make,
-        model: params.input.model,
-        yearFrom: params.input.yearFrom,
-        yearTo: params.input.yearTo,
-        engineCode: params.input.engineCode,
-        verifiedSource: params.input.verifiedSource,
-        verifiedByUserId: params.actorUserId,
-      },
-    });
-
-    await params.db.auditEvent.create({
-      data: {
-        actorUserId: params.actorUserId,
-        action: 'AUTO_PARTS.FITMENT_VERIFIED',
-        entityType: 'VehicleFitment',
-        entityId: fitment.id,
-        metadata: {
-          make: fitment.make,
-          model: fitment.model,
-          years: `${fitment.yearFrom}-${fitment.yearTo}`,
-          verifiedSource: fitment.verifiedSource,
+    return params.db.$transaction(async (tx) => {
+      const fitment = await tx.vehicleFitment.create({
+        data: {
+          autoPartSpecId: spec.id,
+          make: params.input.make,
+          model: params.input.model,
+          yearFrom: params.input.yearFrom,
+          yearTo: params.input.yearTo,
+          engineCode: params.input.engineCode,
+          verifiedSource: params.input.verifiedSource,
+          verifiedByUserId: params.actorUserId,
         },
-      },
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          actorUserId: params.actorUserId,
+          action: 'AUTO_PARTS.FITMENT_VERIFIED',
+          entityType: 'VehicleFitment',
+          entityId: fitment.id,
+          metadata: {
+            make: fitment.make,
+            model: fitment.model,
+            years: `${fitment.yearFrom}-${fitment.yearTo}`,
+            verifiedSource: fitment.verifiedSource,
+          },
+        },
+      });
+      return fitment;
     });
-    return fitment;
   }
 
   async searchParts(
@@ -241,10 +243,13 @@ export class AutoPartsService {
         });
       }
 
-      const updated = await tx.coreExchangeRecord.update({
-        where: { id: existing.id },
+      const changed = await tx.coreExchangeRecord.updateMany({
+        where: { id: existing.id, status: 'HELD' },
         data: { status: 'RETURNED_REFUNDED', returnedAt: new Date() },
       });
+
+      if (!changed.count) throw new ConflictException('Core exchange already settled');
+      const updated = await tx.coreExchangeRecord.findUniqueOrThrow({where:{id:existing.id}});
 
       if (params.creditToStoreAccount) {
         await tx.customer.update({
@@ -260,7 +265,7 @@ export class AutoPartsService {
           entityType: 'CoreExchangeRecord',
           entityId: existing.id,
           metadata: {
-            depositMinor: Number(existing.depositMinor),
+            depositMinor: existing.depositMinor.toString(),
             creditToStoreAccount: params.creditToStoreAccount,
           },
         },
@@ -269,17 +274,19 @@ export class AutoPartsService {
     });
   }
 
-  async getSlowMovingAndProfitabilityReport(db: TenantPrismaClient, lookbackDays = 60) {
+  async getSlowMovingAndProfitabilityReport(db: TenantPrismaClient, branchIds: readonly string[], lookbackDays = 60, page = 1) {
     const since = new Date(Date.now() - lookbackDays * 86_400_000);
     const specs = await db.autoPartSpec.findMany({
+      orderBy: {id:'asc'},skip:(page-1)*50,take:51,
       include: {
         product: {
           include: {
             variants: {
               include: {
-                balances: true,
+                balances: {where:{warehouse:{branchId:{in:[...branchIds]}}},select:{quantityOnHand:true}},
                 saleLines: {
-                  where: { sale: { status: 'COMPLETED', completedAt: { gte: since } } },
+                  select:{quantity:true,unitCostMinor:true,lineTotalMinor:true},
+                  where: { sale: { branchId:{in:[...branchIds]}, status: 'COMPLETED', completedAt: { gte: since } } },
                 },
               },
             },
@@ -292,21 +299,21 @@ export class AutoPartsService {
       oemNumber: string;
       productName: string;
       shelfBin: string | null;
-      stockOnHand: number;
-      soldInWindow: number;
+      stockOnHand: string;
+      soldInWindow: string;
     }> = [];
 
     const profitability: Array<{
       oemNumber: string;
       productName: string;
       grade: string;
-      qtySold: number;
+      qtySold: string;
       revenueMinor: number;
       cogsMinor: number;
       grossProfitMinor: number;
     }> = [];
 
-    for (const s of specs) {
+    for (const s of specs.slice(0,50)) {
       let stockOnHandScaled = 0n;
       let soldQtyScaled = 0n;
       let revenueMinor = 0n;
@@ -320,14 +327,14 @@ export class AutoPartsService {
           const qScaled = parseQuantityScaled(sl.quantity.toString());
           soldQtyScaled += qScaled;
           revenueMinor += sl.lineTotalMinor;
-          cogsMinor += (sl.unitCostMinor * qScaled) / 10000n;
+          cogsMinor += multiplyMinorByQuantity(toSafeNumber(sl.unitCostMinor), sl.quantity.toString());
         }
       }
 
-      const stockNum = Number(stockOnHandScaled) / 10000;
-      const soldNum = Number(soldQtyScaled) / 10000;
+      const stockNum = formatQuantityScaled(stockOnHandScaled);
+      const soldNum = formatQuantityScaled(soldQtyScaled);
 
-      if (stockNum > 0 && soldNum <= 1) {
+      if (stockOnHandScaled > 0n && soldQtyScaled <= 10000n) {
         slowMoving.push({
           oemNumber: s.oemNumber,
           productName: s.product.name,
@@ -342,12 +349,12 @@ export class AutoPartsService {
         productName: s.product.name,
         grade: s.grade,
         qtySold: soldNum,
-        revenueMinor: Number(revenueMinor),
-        cogsMinor: Number(cogsMinor),
-        grossProfitMinor: Number(revenueMinor - cogsMinor),
+        revenueMinor: toSafeNumber(revenueMinor),
+        cogsMinor: toSafeNumber(cogsMinor),
+        grossProfitMinor: toSafeNumber(revenueMinor - cogsMinor),
       });
     }
 
-    return { lookbackDays, slowMoving, profitability };
+    return { lookbackDays, slowMoving, profitability, hasMore: specs.length>50 };
   }
 }

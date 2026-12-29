@@ -33,18 +33,18 @@ export function MobileDevicesPage(): React.JSX.Element {
     serialNumber: '',
     imeiTwo: '',
     condition: 'BRAND_NEW',
-    purchaseCostMajor: '185000.00',
+    purchaseCostMajor: '',
     notes: '',
   });
 
   const [tradeInForm, setTradeInForm] = React.useState({
     customerId: '',
-    deviceBrand: 'Apple',
-    deviceModel: 'iPhone 13 128GB',
+    deviceBrand: '',
+    deviceModel: '',
     serialOrImei: '',
-    condition: 'USED_GOOD',
-    appraisedValueMajor: '95000.00',
-    notes: 'Original screen, battery health 86%',
+    condition: '',
+    appraisedValueMajor: '',
+    notes: '',
   });
 
   const serialsQuery = useQuery({
@@ -64,8 +64,21 @@ export function MobileDevicesPage(): React.JSX.Element {
       >(`/mobile/serials?search=${encodeURIComponent(search)}`),
   });
 
+  const [warrantySearch,setWarrantySearch]=React.useState('');
+  const [claimId,setClaimId]=React.useState('');
+  const [notes,setNotes]=React.useState('');
+  const [certificate,setCertificate]=React.useState('');
+  const claim=useMutation({
+    mutationFn:()=>apiFetch('/mobile/warranties/'+claimId+'/claim',{method:'POST',body:JSON.stringify({status:'CLAIMED',claimNotes:notes.trim()})}),
+    onSuccess:async()=>{setClaimId('');setNotes('');setFeedback({tone:'success',text:'Warranty claim recorded.'});await qc.invalidateQueries({queryKey:['mobile-warranties']});},
+  });
+  const preview=useMutation({
+    mutationFn:(id:string)=>apiFetch<{html:string}>('/mobile/warranties/'+id+'/certificate'),
+    onSuccess:data=>setCertificate(data.html),
+    onError:e=>setFeedback({tone:'danger',text:e.message}),
+  });
   const warrantiesQuery = useQuery({
-    queryKey: ['mobile-warranties'],
+    queryKey: ['mobile-warranties',session?.tenant.tenantId,session?.user.id,warrantySearch],
     queryFn: () =>
       apiFetch<
         Array<{
@@ -76,7 +89,7 @@ export function MobileDevicesPage(): React.JSX.Element {
           expiresAt: string;
           status: string;
         }>
-      >('/mobile/warranties'),
+      >('/mobile/warranties?'+new URLSearchParams({search:warrantySearch})),
   });
 
   const tradeInsQuery = useQuery({
@@ -119,7 +132,7 @@ export function MobileDevicesPage(): React.JSX.Element {
           idempotencyKey: generateIdempotencyKey('mob-rcv'),
           warehouseId: activeWarehouseId,
           variantId:
-            receiveForm.variantId || productsQuery.data?.items[0]?.variants[0]?.id || '',
+            receiveForm.variantId,
           serialNumber: receiveForm.serialNumber.trim(),
           imeiTwo: receiveForm.imeiTwo.trim() || undefined,
           condition: receiveForm.condition,
@@ -143,7 +156,7 @@ export function MobileDevicesPage(): React.JSX.Element {
         body: JSON.stringify({
           branchId: activeBranch?.id,
           warehouseId: activeWarehouseId,
-          customerId: tradeInForm.customerId || customersQuery.data?.items[0]?.id,
+          customerId: tradeInForm.customerId,
           deviceBrand: tradeInForm.deviceBrand.trim(),
           deviceModel: tradeInForm.deviceModel.trim(),
           serialOrImei: tradeInForm.serialOrImei.trim(),
@@ -154,6 +167,7 @@ export function MobileDevicesPage(): React.JSX.Element {
       }),
     onSuccess: async () => {
       setTradeInModal(false);
+      setTradeInForm({customerId:'',deviceBrand:'',deviceModel:'',serialOrImei:'',condition:'',appraisedValueMajor:'',notes:''});
       setFeedback({ tone: 'success', text: 'Trade-in recorded and credited to customer store credit.' });
       await qc.invalidateQueries({ queryKey: ['mobile-trade-ins'] });
     },
@@ -257,6 +271,21 @@ export function MobileDevicesPage(): React.JSX.Element {
         <Card>
           <CardHeader>
             <CardTitle>Active &amp; Claimed Warranties ({warrantiesQuery.data?.length ?? 0})</CardTitle>
+            <Input aria-label="Warranty search" placeholder="Warranty number or serial" value={warrantySearch} onChange={e=>setWarrantySearch(e.target.value)}/>
+            {warrantiesQuery.isLoading&&<p>Loading warranties?</p>}
+            {warrantiesQuery.error&&<p role="alert">{warrantiesQuery.error.message}</p>}
+            {warrantiesQuery.data?.length===0&&<p>No matching warranties.</p>}
+            <Modal title="Warranty certificate" open={!!certificate} onClose={()=>setCertificate('')}>
+              <iframe sandbox="" className="h-96 w-full" title="Certificate preview" srcDoc={certificate}/>
+            </Modal>
+            <Modal title="Record warranty claim" open={!!claimId} onClose={()=>{setClaimId('');setNotes('');}}>
+              <form className="space-y-3" onSubmit={e=>{e.preventDefault();if(window.confirm('Record this warranty claim?'))claim.mutate();}}>
+                <p>Describe the issue without including unlock codes or passwords.</p>
+                <textarea required aria-label="Claim notes" minLength={3} maxLength={400} className="w-full rounded border p-2" value={notes} onChange={e=>setNotes(e.target.value)}/>
+                {claim.error&&<p role="alert">{claim.error.message}</p>}
+                <Button type="submit" disabled={claim.isPending||notes.trim().length<3}>Record claim</Button>
+              </form>
+            </Modal>
           </CardHeader>
           <CardContent className="p-0 overflow-x-auto">
             <table className="w-full text-xs">
@@ -266,6 +295,7 @@ export function MobileDevicesPage(): React.JSX.Element {
                   <th className="px-3 py-2 text-left">IMEI / Ref</th>
                   <th className="px-3 py-2 text-left">Expires</th>
                   <th className="px-3 py-2 text-left">Status</th>
+                  <th className="px-3 text-left">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
@@ -278,6 +308,10 @@ export function MobileDevicesPage(): React.JSX.Element {
                       <Badge tone={w.status === 'ACTIVE' ? 'success' : 'neutral'}>
                         {w.status}
                       </Badge>
+                    </td>
+                    <td className="px-2 py-1">
+                      {session?.user.permissions.includes('print.execute')&&<Button size="sm" variant="outline" disabled={preview.isPending} onClick={()=>preview.mutate(w.id)}>Certificate</Button>}
+                      {w.status==='ACTIVE'&&Date.parse(w.expiresAt)>Date.now()&&session?.user.permissions.includes('sales.return.create')&&<Button size="sm" onClick={()=>{claim.reset();setNotes('');setClaimId(w.id);}}>Claim</Button>}
                     </td>
                   </tr>
                 ))}
@@ -388,7 +422,7 @@ export function MobileDevicesPage(): React.JSX.Element {
             </Button>
             <Button
               size="sm"
-              disabled={receiveMutation.isPending || !receiveForm.serialNumber.trim()}
+              disabled={receiveMutation.isPending || !receiveForm.variantId || !receiveForm.purchaseCostMajor.trim() || !receiveForm.serialNumber.trim()}
               onClick={() => receiveMutation.mutate()}
             >
               Receive Device
@@ -400,6 +434,11 @@ export function MobileDevicesPage(): React.JSX.Element {
       <Modal open={tradeInModal} onClose={() => setTradeInModal(false)} title="Record Customer Trade-In">
         <div className="space-y-3">
           <div>
+            <select aria-label="Trade-in condition" className="mb-3 w-full rounded border p-2" value={tradeInForm.condition}
+              onChange={e => setTradeInForm({...tradeInForm,condition:e.target.value})}>
+              <option value="">Select condition...</option>
+              {['OPEN_BOX','USED_EXCELLENT','USED_GOOD','USED_FAIR','FOR_PARTS'].map(value => <option key={value} value={value}>{value.replaceAll('_',' ')}</option>)}
+            </select>
             <Label>Customer</Label>
             <select
               className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
@@ -454,7 +493,7 @@ export function MobileDevicesPage(): React.JSX.Element {
             </Button>
             <Button
               size="sm"
-              disabled={tradeInMutation.isPending || !tradeInForm.serialOrImei.trim()}
+              disabled={tradeInMutation.isPending || !tradeInForm.customerId || !tradeInForm.condition || !tradeInForm.appraisedValueMajor.trim() || !tradeInForm.serialOrImei.trim()}
               onClick={() => tradeInMutation.mutate()}
             >
               Save Trade-In
@@ -476,12 +515,12 @@ export function MobileRepairsPage(): React.JSX.Element {
   );
   const [form, setForm] = React.useState({
     customerId: '',
-    deviceBrand: 'Samsung',
-    deviceModel: 'Galaxy S23 Ultra',
+    deviceBrand: '',
+    deviceModel: '',
     serialOrImei: '',
-    conditionAtIntake: 'Cracked outer glass, rear camera intact',
-    reportedProblem: 'Display touch unresponsive after drop',
-    advanceDepositMajor: '5000.00',
+    conditionAtIntake: '',
+    reportedProblem: '',
+    advanceDepositMajor: '',
   });
 
   const repairsQuery = useQuery({
@@ -533,7 +572,7 @@ export function MobileRepairsPage(): React.JSX.Element {
         body: JSON.stringify({
           branchId: activeBranch?.id,
           warehouseId: activeWarehouseId,
-          customerId: form.customerId || customersQuery.data?.items[0]?.id,
+          customerId: form.customerId,
           deviceBrand: form.deviceBrand.trim(),
           deviceModel: form.deviceModel.trim(),
           serialOrImei: form.serialOrImei.trim() || undefined,
@@ -544,6 +583,7 @@ export function MobileRepairsPage(): React.JSX.Element {
       }),
     onSuccess: async () => {
       setCreateModal(false);
+      setForm(previous => ({...previous,customerId:'',deviceBrand:'',deviceModel:'',serialOrImei:'',conditionAtIntake:'',reportedProblem:'',advanceDepositMajor:''}));
       setFeedback({ tone: 'success', text: 'Repair job card opened.' });
       await qc.invalidateQueries({ queryKey: ['mobile-repairs'] });
       await qc.invalidateQueries({ queryKey: ['mobile-repair-profit'] });
@@ -720,6 +760,8 @@ export function MobileRepairsPage(): React.JSX.Element {
             </div>
           </div>
           <div>
+            <Input aria-label="Repair serial or IMEI" placeholder="Serial or IMEI (optional)" value={form.serialOrImei}
+              onChange={e => setForm({...form,serialOrImei:e.target.value})} />
             <Label>Condition at Intake (Never include device unlock PIN/password)</Label>
             <Input
               value={form.conditionAtIntake}
@@ -744,7 +786,7 @@ export function MobileRepairsPage(): React.JSX.Element {
             <Button variant="secondary" size="sm" onClick={() => setCreateModal(false)}>
               Cancel
             </Button>
-            <Button size="sm" disabled={createMutation.isPending} onClick={() => createMutation.mutate()}>
+            <Button size="sm" disabled={createMutation.isPending || !form.customerId || !form.advanceDepositMajor.trim()} onClick={() => createMutation.mutate()}>
               Open Job Card
             </Button>
           </div>

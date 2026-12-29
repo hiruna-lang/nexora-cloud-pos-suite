@@ -1,3 +1,4 @@
+import { PartsReport } from './PartsReport';
 import * as React from 'react';
 import { formatCurrencyMinor, parseMajorToMinor } from '@nexora/money';
 import {
@@ -17,7 +18,7 @@ import { useSession } from '../../context/SessionContext';
 import { apiFetch } from '../../lib/api';
 
 export function AutoPartsFitmentPage(): React.JSX.Element {
-  const { session } = useSession();
+  const { session, activeBranch } = useSession();
   const qc = useQueryClient();
   const currency = session?.tenant.currencyCode ?? 'LKR';
   const [query, setQuery] = React.useState('');
@@ -36,27 +37,30 @@ export function AutoPartsFitmentPage(): React.JSX.Element {
     manufacturerCode: '',
     alternativeNumbers: '',
     grade: 'GENUINE_OEM',
-    shelfBin: 'A-12-B',
+    shelfBin: '',
     hasCoreExchange: false,
     coreDepositMajor: '0.00',
   });
 
-  const [fitmentForm, setFitmentForm] = React.useState({
-    make: 'Toyota',
-    model: 'Axio NZE161',
-    yearFrom: '2012',
-    yearTo: '2020',
-    engineCode: '1NZ-FE',
-    verifiedSource: 'Toyota EPC Catalogue v2026',
-  });
+  const [engine, setEngine] = React.useState('');
+  const emptyFitment = {
+    make: '',
+    model: '',
+    yearFrom: '',
+    yearTo: '',
+    engineCode: '',
+    verifiedSource: '',
+  };
+  const [fitmentForm, setFitmentForm] = React.useState(emptyFitment);
 
   const partsQuery = useQuery({
-    queryKey: ['auto-parts-search', query, make, model, year],
+    queryKey: ['auto-parts-search', query, make, model, year, engine],
     queryFn: () => {
       const qs = new URLSearchParams();
       if (query.trim()) qs.set('query', query.trim());
       if (make.trim()) qs.set('make', make.trim());
       if (model.trim()) qs.set('model', model.trim());
+      if (engine.trim()) qs.set('engineCode', engine.trim());
       if (year.trim()) qs.set('year', year.trim());
       return apiFetch<
         Array<{
@@ -107,7 +111,7 @@ export function AutoPartsFitmentPage(): React.JSX.Element {
       apiFetch('/auto-parts/specs', {
         method: 'POST',
         body: JSON.stringify({
-          productId: specForm.productId || productsQuery.data?.items[0]?.id,
+          productId: specForm.productId,
           oemNumber: specForm.oemNumber.trim(),
           manufacturerCode: specForm.manufacturerCode.trim() || undefined,
           alternativeNumbers: specForm.alternativeNumbers
@@ -160,6 +164,7 @@ export function AutoPartsFitmentPage(): React.JSX.Element {
       setFeedback({ tone: 'success', text: 'Core returned and refundable deposit credited.' });
       await qc.invalidateQueries({ queryKey: ['auto-parts-cores'] });
     },
+    onError:(e)=>setFeedback({tone:'danger',text:e.message}),
   });
 
   return (
@@ -180,8 +185,9 @@ export function AutoPartsFitmentPage(): React.JSX.Element {
 
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
+      {activeBranch && session?.user.permissions.includes('reports.read') && <PartsReport key={activeBranch.id} branchId={activeBranch.id} currency={currency}/>}
       <Card>
-        <CardContent className="p-3 grid grid-cols-1 md:grid-cols-4 gap-2">
+        <CardContent className="p-3 grid grid-cols-1 md:grid-cols-5 gap-2">
           <Input
             placeholder="OEM / Interchange / Shelf Bin..."
             value={query}
@@ -199,9 +205,12 @@ export function AutoPartsFitmentPage(): React.JSX.Element {
           />
           <Input
             placeholder="Year (e.g. 2018)"
+            aria-label="Production year"
             value={year}
             onChange={(e) => setYear(e.target.value)}
           />
+          <Input aria-label="Engine code" placeholder="Engine code" value={engine} onChange={(e) => setEngine(e.target.value)} />
+          {partsQuery.isError && <p role="alert" className="col-span-full text-red-700">Search failed. Check filters and enter a year from 1950 to 2040 if applicable.</p>}
         </CardContent>
       </Card>
 
@@ -262,7 +271,7 @@ export function AutoPartsFitmentPage(): React.JSX.Element {
                     {p.hasCoreExchange ? formatCurrencyMinor(p.coreDepositMinor, currency) : '—'}
                   </td>
                   <td className="px-3 py-2 text-right">
-                    <Button size="sm" variant="secondary" onClick={() => setFitmentModal(p.id)}>
+                    <Button size="sm" variant="secondary" onClick={() => { setFitmentForm(emptyFitment); setFitmentModal(p.id); }}>
                       + Fitment
                     </Button>
                   </td>
@@ -304,7 +313,7 @@ export function AutoPartsFitmentPage(): React.JSX.Element {
                       <Button
                         size="sm"
                         variant="secondary"
-                        onClick={() => returnCoreMutation.mutate(c.id)}
+                        onClick={() => {if(window.confirm('Return this core and credit the deposit to the customer account?')) returnCoreMutation.mutate(c.id)}}
                       >
                         Return Core &amp; Refund
                       </Button>
@@ -392,7 +401,7 @@ export function AutoPartsFitmentPage(): React.JSX.Element {
             </Button>
             <Button
               size="sm"
-              disabled={upsertSpecMutation.isPending || !specForm.oemNumber.trim()}
+              disabled={upsertSpecMutation.isPending || !specForm.productId || !specForm.oemNumber.trim()}
               onClick={() => upsertSpecMutation.mutate()}
             >
               Save OEM Spec
@@ -459,7 +468,10 @@ export function AutoPartsFitmentPage(): React.JSX.Element {
             </Button>
             <Button
               size="sm"
-              disabled={addFitmentMutation.isPending}
+              disabled={addFitmentMutation.isPending || fitmentForm.make.trim().length < 2 ||
+                !fitmentForm.model.trim() || fitmentForm.verifiedSource.trim().length < 3 ||
+                ![fitmentForm.yearFrom, fitmentForm.yearTo].every(y => /^\d{4}$/.test(y) && Number(y) >= 1950 && Number(y) <= 2040) ||
+                Number(fitmentForm.yearFrom) > Number(fitmentForm.yearTo)}
               onClick={() => addFitmentMutation.mutate()}
             >
               Save Verified Fitment

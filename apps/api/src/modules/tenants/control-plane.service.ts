@@ -1,3 +1,5 @@
+import type { z } from 'zod';
+import { templateFor, checkTransition, checkCapacity, nextStates, type eventSchema,type transitionSchema,type pageSchema,type allocationSchema,type limitSchema } from './operations';
 import {
   BadRequestException,
   ConflictException,
@@ -353,14 +355,20 @@ export class ControlPlaneService {
         message: 'Only approved deployment templates may be queued',
       });
     }
-    const existing = await this.db.deployment.findUnique({
+    return this.db.$transaction(async tx=>{
+      const client=await tx.client.findUnique({where:{id:params.clientId},select:{environment:true}});
+      if(!client || templateFor[client.environment]!==params.templateName) throw new BadRequestException('Client and template environment mismatch');
+    const existing = await tx.deployment.findUnique({
       where: { idempotencyKey: params.idempotencyKey },
     });
     if (existing) {
+      if(existing.clientId!==params.clientId || existing.initiatedById!==params.adminUserId ||
+        existing.targetVersion!==params.targetVersion || existing.templateName!==params.templateName)
+        throw new ConflictException('Deployment key already used');
       return serializeSafeJson(existing);
     }
 
-    const deployment = await this.db.deployment.create({
+    const deployment = await tx.deployment.create({
       data: {
         idempotencyKey: params.idempotencyKey,
         clientId: params.clientId,
@@ -370,7 +378,7 @@ export class ControlPlaneService {
         initiatedById: params.adminUserId,
       },
     });
-    await this.db.adminAuditLog.create({
+    await tx.adminAuditLog.create({
       data: {
         adminUserId: params.adminUserId,
         action: 'DEPLOYMENT.QUEUED',
@@ -380,6 +388,7 @@ export class ControlPlaneService {
       },
     });
     return serializeSafeJson(deployment);
+    },{isolationLevel:'Serializable'});
   }
 
   /**
@@ -755,17 +764,114 @@ export class ControlPlaneService {
 
   // --- Servers, Backups, Software Releases & Deployments ---
 
+  async listEvents(input: z.infer<typeof pageSchema>) {
+    const where = { status: input.status, OR: input.query ? [
+      { title: {contains: input.query, mode:'insensitive' as const} },
+      { server: {hostname: {contains: input.query, mode:'insensitive' as const}} },
+    ] : undefined };
+    const [items,total] = await this.db.$transaction([
+      this.db.operationalEvent.findMany({where,include:{server:{select:{hostname:true}}},
+        orderBy:[{updatedAt:'desc'},{id:'asc'}], take:20,skip:20*(Number(input.page ?? 1)-1)}),
+      this.db.operationalEvent.count({where}),
+    ]);
+    return {items:items.map(item=>({...item,actions:nextStates[item.status] ?? []})),total};
+  }
+
+  async eventHistory(id:string) {
+    return this.db.adminAuditLog.findMany({where:{entityType:'OperationalEvent',entityId:id},
+      select:{id:true,createdAt:true,metadata:true,adminUserId:true,action:true}, orderBy:{createdAt:'desc'},take:100});
+  }
+
+  async openEvent(input:z.infer<typeof eventSchema>,adminUserId:string) {
+    return this.db.$transaction(async tx=>{
+      const server = await tx.serverNode.findUnique({where:{id:input.serverId},select:{id:true}});
+      if(!server) throw new NotFoundException('Unknown server');
+      const prior = await tx.operationalEvent.findUnique({where:{requestId:input.requestId}});
+      if(prior) {
+        if(prior.createdBy !== adminUserId || prior.serverId !== input.serverId || prior.title !== input.title ||
+          prior.kind !== input.kind || prior.description !== input.description || prior.severity !== input.severity ||
+          prior.startsAt?.getTime() !== (input.startsAt ? Date.parse(input.startsAt) : undefined) ||
+          prior.endsAt?.getTime() !== (input.endsAt ? Date.parse(input.endsAt) : undefined))
+          throw new ConflictException('Request ID already used');
+        return prior;
+      }
+      if(input.startsAt && input.endsAt) {
+        if(Date.parse(input.startsAt) <= Date.now()) throw new BadRequestException('Schedule a future window');
+        const overlap=await tx.operationalEvent.findFirst({where:{serverId:input.serverId,
+          status:{in:['SCHEDULED','IN_PROGRESS']},startsAt:{lt:input.endsAt},endsAt:{gt:input.startsAt}}});
+        if(overlap) throw new ConflictException('Maintenance overlaps an existing window');
+      }
+      const event=await tx.operationalEvent.create({data:{...input,createdBy:adminUserId,
+        status:input.kind==='INCIDENT'?'OPEN':'SCHEDULED'}});
+      await tx.adminAuditLog.create({data:{adminUserId,entityType:'OperationalEvent',entityId:event.id,
+        action:'OPERATIONS.CREATED',metadata:{status:event.status}}});
+      return event;
+    },{isolationLevel:'Serializable'});
+  }
+
+  async moveEvent(id:string,input:z.infer<typeof transitionSchema>,adminUserId:string) {
+    return this.db.$transaction(async tx=>{
+      const event=await tx.operationalEvent.findUnique({where:{id}});
+      if(!event) throw new NotFoundException('Unknown event');
+      checkTransition(event.status,input.status,event.startsAt,event.endsAt);
+      const changed=await tx.operationalEvent.updateMany({where:{id,version:input.version,status:event.status},
+        data:{status:input.status,version:{increment:1}}});
+      if(!changed.count) throw new ConflictException('Event changed. Refresh and review.');
+      await tx.adminAuditLog.create({data:{adminUserId,entityType:'OperationalEvent',entityId:id,
+        action:'OPERATIONS.TRANSITION',metadata:{from:event.status,status:input.status,note:input.note}}});
+      return changed;
+    });
+  }
+
+  async setDeploymentLimit(id:string,input:z.infer<typeof limitSchema>,adminUserId:string) {
+    return this.db.$transaction(async tx=>{
+      const used=await tx.deployment.count({where:{serverId:id,status:{notIn:['FAILED','ROLLED_BACK']}}});
+      if(input.limit<used) throw new ConflictException('Limit below current allocations');
+      const changed=await tx.serverNode.updateMany({where:{id,updatedAt:input.updatedAt},data:{deploymentLimit:input.limit}});
+      if(!changed.count) throw new ConflictException('Refresh server telemetry');
+      await tx.adminAuditLog.create({data:{adminUserId,entityType:'ServerNode',entityId:id,
+        action:'SERVER.LIMIT_SET',metadata:{limit:input.limit}}});
+      return changed;
+    },{isolationLevel:'Serializable'});
+  }
+
+  async allocateDeployment(id:string,input:z.infer<typeof allocationSchema>,adminUserId:string) {
+    return this.db.$transaction(async tx=>{
+      const job=await tx.deployment.findUnique({where:{id},include:{client:{select:{environment:true}}}});
+      const server=await tx.serverNode.findUnique({where:{id:input.serverId}});
+      if(!job || !server) throw new NotFoundException('Unknown job or server');
+      if(job.templateName!==templateFor[job.client.environment]) throw new ConflictException('Template mismatch');
+      const used=await tx.deployment.count({where:{serverId:server.id,id:{not:id},status:{notIn:['FAILED','ROLLED_BACK']}}});
+      checkCapacity(server,job.client.environment,used);
+      if(job.client.environment==='HEALTHCARE' && used) throw new ConflictException('Dedicated node required');
+      if(await tx.operationalEvent.count({where:{serverId:server.id,status:{in:['OPEN','INVESTIGATING','IN_PROGRESS']}}}))
+        throw new ConflictException('Resolve active incidents or maintenance first');
+      const retry=job.status==='FAILED';
+      const result=await tx.deployment.updateMany({where:{id,updatedAt:input.updatedAt,status:{in:['QUEUED','FAILED']}},
+        data:{serverId:server.id,status:'QUEUED',retryCount:retry?{increment:1}:undefined,
+          errorSummary:null,completedAt:null,healthCheckPassed:false}});
+      if(!result.count) throw new ConflictException('Refresh the deployment queue');
+      await tx.adminAuditLog.create({data:{adminUserId,entityType:'Deployment',entityId:id,
+        action:retry?'DEPLOYMENT.RETRIED':'DEPLOYMENT.ALLOCATED',
+        metadata:{previous:job.serverId,serverId:server.id,reason:input.reason,retryCount:job.retryCount}}});
+      return result;
+    },{isolationLevel:'Serializable'});
+  }
+
   async listServers() {
-    return serializeSafeJson(await this.db.serverNode.findMany({ orderBy: { hostname: 'asc' } }));
+    return serializeSafeJson(await this.db.serverNode.findMany({include:{_count:{select:{deployments:{where:{status:{notIn:['FAILED','ROLLED_BACK']}}}}}}, orderBy: { hostname: 'asc' } }));
   }
 
   async upsertServerNode(params: { input: UpsertServerNodeInput; adminUserId: string }) {
-    const node = await this.db.serverNode.upsert({
+    return this.db.$transaction(async tx=>{
+      const previous=await tx.serverNode.findUnique({where:{hostname:params.input.hostname}});
+      if(previous && previous.environment!==params.input.environment) throw new ConflictException('Server environment cannot be changed via telemetry');
+    const node = await tx.serverNode.upsert({
       where: { hostname: params.input.hostname },
       create: { ...params.input, lastHeartbeatAt: new Date() },
       update: { ...params.input, lastHeartbeatAt: new Date() },
     });
-    await this.db.adminAuditLog.create({
+    await tx.adminAuditLog.create({
       data: {
         adminUserId: params.adminUserId,
         action: 'SERVER.TELEMETRY_UPDATED',
@@ -775,6 +881,7 @@ export class ControlPlaneService {
       },
     });
     return serializeSafeJson(node);
+    },{isolationLevel:'Serializable'});
   }
 
   async listBackups() {
@@ -787,45 +894,55 @@ export class ControlPlaneService {
   }
 
   async recordBackupJob(params: { input: RecordBackupJobInput; adminUserId: string }) {
-    const job = await this.db.backupJob.create({
-      data: {
-        clientId: params.input.clientId,
-        scope: params.input.scope,
-        storageTarget: params.input.storageTarget,
-        isEncrypted: params.input.isEncrypted,
-        checksumSha256: params.input.checksumSha256,
-        sizeBytes: params.input.sizeBytes !== undefined ? BigInt(params.input.sizeBytes) : null,
-        status: params.input.status,
-        errorSummary: params.input.errorSummary,
-        completedAt: params.input.status === 'RUNNING' ? null : new Date(),
-      },
+    return this.db.$transaction(async (tx) => {
+      const job = await tx.backupJob.create({
+        data: {
+          clientId: params.input.clientId,
+          scope: params.input.scope,
+          storageTarget: params.input.storageTarget,
+          isEncrypted: params.input.isEncrypted,
+          checksumSha256: params.input.checksumSha256,
+          sizeBytes: params.input.sizeBytes !== undefined ? BigInt(params.input.sizeBytes) : null,
+          status: params.input.status,
+          errorSummary: params.input.errorSummary,
+          completedAt: params.input.status === 'RUNNING' ? null : new Date(),
+        },
+      });
+      await tx.adminAuditLog.create({
+        data: {
+          adminUserId: params.adminUserId,
+          action: 'BACKUP.RECORDED',
+          entityType: 'BackupJob',
+          entityId: job.id,
+          metadata: { scope: job.scope, status: job.status, isEncrypted: job.isEncrypted },
+        },
+      });
+      return serializeSafeJson(job);
     });
-    await this.db.adminAuditLog.create({
-      data: {
-        adminUserId: params.adminUserId,
-        action: 'BACKUP.RECORDED',
-        entityType: 'BackupJob',
-        entityId: job.id,
-        metadata: { scope: job.scope, status: job.status, isEncrypted: job.isEncrypted },
-      },
-    });
-    return serializeSafeJson(job);
   }
 
   async markBackupRestoreVerified(backupId: string, adminUserId: string) {
-    const job = await this.db.backupJob.update({
-      where: { id: backupId },
-      data: { restoreVerifiedAt: new Date(), status: 'VERIFIED' },
+    return this.db.$transaction(async (tx) => {
+      const result = await tx.backupJob.updateMany({
+        where: { id: backupId, status: 'VERIFIED', isEncrypted: true, restoreVerifiedAt: null,
+          checksumSha256: { not: null }, sizeBytes: { gt: 0n } },
+        data: { restoreVerifiedAt: new Date() },
+      });
+      if (!result.count) throw new ConflictException('Backup lacks verified evidence or already has a drill.');
+      const job = await tx.backupJob.findUniqueOrThrow({ where: { id: backupId } });
+      if (!/^[a-f0-9]{64}$/i.test(job.checksumSha256 ?? '')) {
+        throw new ConflictException('Invalid backup checksum.');
+      }
+      await tx.adminAuditLog.create({
+        data: {
+          adminUserId,
+          action: 'BACKUP.RESTORE_DRILL_VERIFIED',
+          entityType: 'BackupJob',
+          entityId: job.id,
+        },
+      });
+      return serializeSafeJson(job);
     });
-    await this.db.adminAuditLog.create({
-      data: {
-        adminUserId,
-        action: 'BACKUP.RESTORE_DRILL_VERIFIED',
-        entityType: 'BackupJob',
-        entityId: job.id,
-      },
-    });
-    return serializeSafeJson(job);
   }
 
   async listSoftwareReleases() {
@@ -886,7 +1003,7 @@ export class ControlPlaneService {
   async listDeployments() {
     const items = await this.db.deployment.findMany({
       include: {
-        client: { select: { referenceCode: true, businessName: true, subdomain: true } },
+        client: { select: { referenceCode: true, businessName: true, subdomain: true, environment:true } },
         server: { select: { hostname: true } },
       },
       orderBy: { createdAt: 'desc' },

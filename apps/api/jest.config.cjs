@@ -8,5 +8,8 @@ module.exports = {
   transform: {
     '^.+\\.ts$': ['ts-jest', { tsconfig: '<rootDir>/../tsconfig.json' }],
   },
+  // Live suites share a tenant. One temporarily changes its loyalty rate.
+  // Isolate suites while preserving Promise.all races inside each test.
+  ...(process.env.TEST_TENANT_DATABASE_URL ? { maxWorkers: 1 } : {}),
   clearMocks: true,
 };

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { TenantPrismaClient } from '@nexora/db-tenant';
 import {
@@ -12,11 +13,11 @@ import { serializeSafeJson } from '../../common/filters/global-exception.filter'
 
 @Injectable()
 export class PrintingService {
-  async listProfiles(db: TenantPrismaClient, branchId?: string) {
+  async listProfiles(db: TenantPrismaClient, branchIds: readonly string[]) {
     const profiles = await db.printerProfile.findMany({
       where: {
         isActive: true,
-        ...(branchId ? { branchId } : {}),
+        branchId: { in: [...branchIds] },
       },
       orderBy: [{ role: 'asc' }, { name: 'asc' }],
     });
@@ -54,30 +55,30 @@ export class PrintingService {
     return serializeSafeJson(created);
   }
 
-  async listJobs(db: TenantPrismaClient, status?: 'QUEUED' | 'PRINTED' | 'FAILED') {
+  async listJobs(db: TenantPrismaClient, branchIds: readonly string[], status?: 'QUEUED' | 'PRINTED' | 'FAILED') {
     const jobs = await db.printJob.findMany({
-      where: status ? { status } : undefined,
+      where: { status, branchId: { in: [...branchIds] } },
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
     return serializeSafeJson(jobs);
   }
 
-  async markPrinted(db: TenantPrismaClient, jobId: string) {
-    const job = await db.printJob.findUnique({ where: { id: jobId } });
+  async markPrinted(db: TenantPrismaClient, branchIds: readonly string[], jobId: string) {
+    const job = await db.printJob.findUnique({ where: { id: jobId, branchId: { in: [...branchIds] } } });
     if (!job) throw new NotFoundException({ code: 'PRINT_JOB_NOT_FOUND', message: 'Print job not found' });
     const updated = await db.printJob.update({
-      where: { id: job.id },
+      where: { id: job.id, branchId: job.branchId, status: 'QUEUED' },
       data: { status: 'PRINTED', printedAt: new Date(), lastError: null, attempts: { increment: 1 } },
     });
     return serializeSafeJson(updated);
   }
 
-  async markFailed(db: TenantPrismaClient, jobId: string, errorMessage: string) {
-    const job = await db.printJob.findUnique({ where: { id: jobId } });
+  async markFailed(db: TenantPrismaClient, branchIds: readonly string[], jobId: string, errorMessage: string) {
+    const job = await db.printJob.findUnique({ where: { id: jobId, branchId: { in: [...branchIds] } } });
     if (!job) throw new NotFoundException({ code: 'PRINT_JOB_NOT_FOUND', message: 'Print job not found' });
     const updated = await db.printJob.update({
-      where: { id: job.id },
+      where: { id: job.id, branchId: job.branchId, status: 'QUEUED' },
       data: { status: 'FAILED', lastError: errorMessage.slice(0, 400), attempts: { increment: 1 } },
     });
     return serializeSafeJson(updated);
@@ -87,35 +88,39 @@ export class PrintingService {
    * Safe retry handler: re-queues a failed print job WITHOUT ever creating
    * a duplicate sale, payment, or KOT record.
    */
-  async retryJob(db: TenantPrismaClient, jobId: string, actorUserId: string) {
-    const job = await db.printJob.findUnique({ where: { id: jobId } });
-    if (!job) throw new NotFoundException({ code: 'PRINT_JOB_NOT_FOUND', message: 'Print job not found' });
-    const updated = await db.printJob.update({
-      where: { id: job.id },
-      data: { status: 'QUEUED', lastError: null },
+  async retryJob(db: TenantPrismaClient, branchIds: readonly string[], jobId: string, actorUserId: string) {
+    return db.$transaction(async (tx) => {
+      const job = await tx.printJob.findUnique({ where: { id: jobId, branchId: { in: [...branchIds] } } });
+      if (!job) throw new NotFoundException({ code: 'PRINT_JOB_NOT_FOUND', message: 'Print job not found' });
+      const updated = await tx.printJob.update({
+        where: { id: job.id, branchId: job.branchId, status: 'FAILED' },
+        data: { status: 'QUEUED', lastError: null },
+      });
+      await tx.auditEvent.create({
+        data: {
+          actorUserId,
+          action: 'PRINTER.JOB_RETRIED',
+          entityType: 'PrintJob',
+          entityId: job.id,
+          metadata: { jobType: job.jobType, previousAttempts: job.attempts },
+        },
+      });
+      return serializeSafeJson(updated);
     });
-    await db.auditEvent.create({
-      data: {
-        actorUserId,
-        action: 'PRINTER.JOB_RETRIED',
-        entityType: 'PrintJob',
-        entityId: job.id,
-        metadata: { jobType: job.jobType, previousAttempts: job.attempts },
-      },
-    });
-    return serializeSafeJson(updated);
   }
 
   async createTestPrint(params: {
     db: TenantPrismaClient;
     tenant: TenantContext;
     profileId?: string;
+    previewOnly?: boolean;
     branchId: string;
     actorUserId: string;
   }) {
     const profile = params.profileId
-      ? await params.db.printerProfile.findUnique({ where: { id: params.profileId } })
+      ? await params.db.printerProfile.findFirst({ where: { id: params.profileId, branchId: params.branchId, isActive: true } })
       : null;
+    if (params.profileId && !profile) throw new NotFoundException('Active printer unavailable for branch');
     const width: ThermalPaperWidth = profile?.paperWidth === '58mm' ? '58mm' : '80mm';
     const isKot = profile?.role === 'KITCHEN' || profile?.role === 'BAR' || profile?.role === 'DESSERT';
 
@@ -170,12 +175,12 @@ export class PrintingService {
             grandTotalMinor: 10000,
             payments: [{ method: 'CASH', amountMinor: 10000, isManualExternal: false }],
             changeMinor: 0,
-            footerNote: 'Nexora Cloud POS Printer Diagnostic OK',
+            footerNote: 'Nexora Cloud POS Printer Diagnostic Sample',
           },
           width,
         );
 
-    const job = await params.db.printJob.create({
+    const job = params.previewOnly ? null : await params.db.printJob.create({
       data: {
         branchId: params.branchId,
         printerProfileId: profile?.id,
@@ -187,7 +192,7 @@ export class PrintingService {
     });
 
     const bridgePayload: LocalPrintBridgeJob = {
-      jobId: job.id,
+      jobId: job?.id ?? randomUUID(),
       printerProfileName: profile?.name ?? 'BROWSER_DEFAULT',
       paperWidth: width,
       renderMode: profile?.connectionType === 'LOCAL_BRIDGE_RASTER' ? 'HTML_RASTER' : 'ESCPOS_UTF8',
@@ -199,14 +204,14 @@ export class PrintingService {
     await params.db.auditEvent.create({
       data: {
         actorUserId: params.actorUserId,
-        action: 'PRINTER.TEST_QUEUED',
-        entityType: 'PrintJob',
-        entityId: job.id,
+        action: job ? 'PRINTER.TEST_QUEUED' : 'PRINTER.PREVIEW_REQUESTED',
+        entityType: job ? 'PrintJob' : 'Branch',
+        entityId: job?.id ?? params.branchId,
       },
     });
 
     return {
-      job: serializeSafeJson(job),
+      job: job ? serializeSafeJson(job) : null,
       bridgeUrl: profile?.bridgeUrl ?? 'http://127.0.0.1:9100',
       connectionType: profile?.connectionType ?? 'BROWSER',
       bridgePayload,

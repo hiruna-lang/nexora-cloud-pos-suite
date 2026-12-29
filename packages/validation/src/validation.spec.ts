@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  upsertPrinterProfileSchema,
+  recordBackupJobSchema,
+  autoPartSearchSchema,
   checkoutSaleSchema,
   createClientSchema,
   loginSchema,
@@ -56,4 +59,34 @@ describe('@nexora/validation', () => {
     });
     expect(badCheckout.success).toBe(false);
   });
+});
+
+describe('auto part search', () => {
+  it.each(['1949','2041','2020.5','2e3','', ['2020']])('rejects invalid year %j', year => {
+    expect(autoPartSearchSchema.safeParse({year}).success).toBe(false);
+  });
+  it('keeps engine and year filters together', () => {
+    expect(autoPartSearchSchema.parse({year:'1950', engineCode:' ABC '})).toEqual({year:'1950',engineCode:'ABC'});
+    expect(autoPartSearchSchema.safeParse({tenantId:'other'}).success).toBe(false);
+  });
+});
+
+describe('encrypted backup evidence', () => {
+  const base = {scope:'CONTROL_PLANE', storageTarget:'s3://example/test.age', isEncrypted:true};
+  it('never assumes a verified artifact', () => {
+    expect(recordBackupJobSchema.parse(base).status).toBe('RUNNING');
+    expect(recordBackupJobSchema.safeParse({...base,status:'VERIFIED'}).success).toBe(false);
+    expect(recordBackupJobSchema.safeParse({...base,isEncrypted:false}).success).toBe(false);
+    expect(recordBackupJobSchema.safeParse({...base,scope:'TENANT_DB'}).success).toBe(false);
+    expect(recordBackupJobSchema.safeParse({...base,status:'VERIFIED',checksumSha256:'a'.repeat(64),sizeBytes:3}).success).toBe(true);
+  });
+});
+
+it('limits bridge URLs to loopback origins', () => {
+  const schema = upsertPrinterProfileSchema.shape.bridgeUrl;
+  expect(schema.safeParse('http://localhost:9100').success).toBe(true);
+  expect(schema.safeParse('http://127.0.0.1:9100').success).toBe(true);
+  expect(schema.safeParse('http://localhost.example.org').success).toBe(false);
+  expect(schema.safeParse('http://localhost@other.example.org').success).toBe(false);
+  expect(schema.safeParse('invalid').success).toBe(false);
 });

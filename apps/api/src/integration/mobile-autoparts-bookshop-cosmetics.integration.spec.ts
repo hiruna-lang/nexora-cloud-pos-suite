@@ -260,7 +260,16 @@ describeLive('Products 06 (Mobile), 12 (Auto Parts), 13 (Bookshop) & 14 (Cosmeti
     const soldPayload = fulfilledRes.value.data;
     expect(soldPayload.warranty?.warrantyNumber).toMatch(/^WRN-/);
 
-    const cert = await mobileService.renderWarrantyCertificateHtml(db, soldPayload.warranty!.id, true);
+    const cert = await mobileService.renderWarrantyCertificateHtml(db, soldPayload.warranty!.id, true, ctx.user.branchIds);
+    const warrantyId=soldPayload.warranty!.id;
+    await expect(mobileService.renderWarrantyCertificateHtml(db,warrantyId,true,[])).rejects.toThrow('Warranty not found');
+    expect(await mobileService.listWarranties(db,ctx.user.branchIds,imei1)).toHaveLength(1);
+    expect(await mobileService.listWarranties(db,[],imei1)).toHaveLength(0);
+    const claim=()=>mobileService.processWarrantyClaim({db,warrantyId,branchIds:ctx.user.branchIds,
+      actorUserId:ctx.user.id,input:{status:'CLAIMED',claimNotes:'Screen stopped responding'}});
+    const claims=await Promise.allSettled([claim(),claim()]);
+    expect(claims.filter(c=>c.status==='fulfilled')).toHaveLength(1);
+    expect(await db.auditEvent.count({where:{entityId:warrantyId,action:'MOBILE.WARRANTY_CLAIM_PROCESSED'}})).toBe(1);
     expect(cert.html).toContain(imei1);
     expect(cert.html).toContain('DEMONSTRATION WARRANTY CERTIFICATE');
 
@@ -418,13 +427,20 @@ describeLive('Products 06 (Mobile), 12 (Auto Parts), 13 (Bookshop) & 14 (Cosmeti
       },
     });
 
-    const refunded = await autoPartsService.returnCoreAndRefundDeposit({
+    const report=await autoPartsService.getSlowMovingAndProfitabilityReport(db,[ctx.branch.id]);
+    expect(report.profitability.length).toBeGreaterThan(0);
+    const denied=await autoPartsService.getSlowMovingAndProfitabilityReport(db,[]);
+    expect(denied.profitability.every(p=>p.revenueMinor===0 && p.cogsMinor===0)).toBe(true);
+
+    const refund = () => autoPartsService.returnCoreAndRefundDeposit({
       db,
       exchangeId: core.id,
       creditToStoreAccount: true,
       actorUserId: ctx.user.id,
     });
-    expect(refunded.status).toBe('RETURNED_REFUNDED');
+    const refunds = await Promise.allSettled([refund(),refund()]);
+    expect(refunds.filter(r=>r.status==='fulfilled')).toHaveLength(1);
+    expect((await db.coreExchangeRecord.findUniqueOrThrow({where:{id:core.id}})).status).toBe('RETURNED_REFUNDED');
 
     const workshopAfter = await db.customer.findUniqueOrThrow({ where: { id: workshop.id } });
     expect(Number(workshopAfter.storeCreditMinor)).toBe(3_500_00);

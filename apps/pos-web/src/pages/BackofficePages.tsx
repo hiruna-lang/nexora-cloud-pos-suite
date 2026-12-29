@@ -1,3 +1,4 @@
+import { BranchPayments } from './BranchPayments';
 import * as React from 'react';
 import { formatCurrencyMinor, parseMajorToMinor } from '@nexora/money';
 import { PERMISSIONS } from '@nexora/permissions';
@@ -1562,6 +1563,8 @@ export function SettingsPage(): React.JSX.Element {
       <h1 className="text-base font-bold text-slate-900">
         Restaurant Settings, Receipt Customisation & Branch Config
       </h1>
+      {activeBranch && session?.user.permissions.includes('settings.update') && session.tenant.enabledModules.includes('core.pos') &&
+        <BranchPayments key={activeBranch.id+':'+activeBranch.paymentVersion} branch={activeBranch}/>}
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
       <Card>
