@@ -3,6 +3,7 @@ import { ApiTags } from '@nestjs/swagger';
 import { PERMISSIONS } from '@nexora/permissions';
 import type { AuthenticatedUser } from '@nexora/types';
 import {
+  autoPartSearchSchema,
   addVehicleFitmentSchema,
   createCoreExchangeSchema,
   upsertAutoPartSpecSchema,
@@ -36,22 +37,9 @@ export class AutoPartsController {
   @RequirePermissions(PERMISSIONS.PRODUCT_READ)
   searchParts(
     @Req() req: TenantScopedRequest,
-    @Query('query') query?: string,
-    @Query('make') make?: string,
-    @Query('model') model?: string,
-    @Query('year') year?: string,
-    @Query('engineCode') engineCode?: string,
-    @Query('grade') grade?: string,
+    @Query(new ZodValidationPipe(autoPartSearchSchema)) filters: z.output<typeof autoPartSearchSchema>,
   ) {
-    const parsedYear = year ? Number(year) : undefined;
-    return this.autoPartsService.searchParts(req.tenantDb!, {
-      query,
-      make,
-      model,
-      year: parsedYear && !Number.isNaN(parsedYear) ? parsedYear : undefined,
-      engineCode,
-      grade,
-    });
+    return this.autoPartsService.searchParts(req.tenantDb!, { ...filters, year: filters.year ? Number(filters.year) : undefined });
   }
 
   @Post('specs')

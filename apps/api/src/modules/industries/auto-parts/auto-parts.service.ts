@@ -83,34 +83,36 @@ export class AutoPartsService {
       throw new NotFoundException({ code: 'PART_SPEC_NOT_FOUND', message: 'Auto part specification not found' });
     }
 
-    const fitment = await params.db.vehicleFitment.create({
-      data: {
-        autoPartSpecId: spec.id,
-        make: params.input.make,
-        model: params.input.model,
-        yearFrom: params.input.yearFrom,
-        yearTo: params.input.yearTo,
-        engineCode: params.input.engineCode,
-        verifiedSource: params.input.verifiedSource,
-        verifiedByUserId: params.actorUserId,
-      },
-    });
-
-    await params.db.auditEvent.create({
-      data: {
-        actorUserId: params.actorUserId,
-        action: 'AUTO_PARTS.FITMENT_VERIFIED',
-        entityType: 'VehicleFitment',
-        entityId: fitment.id,
-        metadata: {
-          make: fitment.make,
-          model: fitment.model,
-          years: `${fitment.yearFrom}-${fitment.yearTo}`,
-          verifiedSource: fitment.verifiedSource,
+    return params.db.$transaction(async (tx) => {
+      const fitment = await tx.vehicleFitment.create({
+        data: {
+          autoPartSpecId: spec.id,
+          make: params.input.make,
+          model: params.input.model,
+          yearFrom: params.input.yearFrom,
+          yearTo: params.input.yearTo,
+          engineCode: params.input.engineCode,
+          verifiedSource: params.input.verifiedSource,
+          verifiedByUserId: params.actorUserId,
         },
-      },
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          actorUserId: params.actorUserId,
+          action: 'AUTO_PARTS.FITMENT_VERIFIED',
+          entityType: 'VehicleFitment',
+          entityId: fitment.id,
+          metadata: {
+            make: fitment.make,
+            model: fitment.model,
+            years: `${fitment.yearFrom}-${fitment.yearTo}`,
+            verifiedSource: fitment.verifiedSource,
+          },
+        },
+      });
+      return fitment;
     });
-    return fitment;
   }
 
   async searchParts(
