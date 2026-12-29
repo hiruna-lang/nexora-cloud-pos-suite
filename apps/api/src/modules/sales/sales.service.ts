@@ -1,3 +1,4 @@
+import { requirePaymentMethods } from '../branches/payment-policy';
 import {
   BadRequestException,
   ConflictException,
@@ -258,6 +259,7 @@ export class SalesService {
         const invoiceNumber = `${invoicePrefix}-${suffix}`;
 
         const createdSale = await params.db.$transaction(async (tx) => {
+          if (!params.input.holdOnly) await requirePaymentMethods(tx, params.input.branchId, params.input.payments);
           // Verify credit limit atomically when credit payment is used
           const creditAmount = params.input.payments
             .filter((p) => p.method === 'CREDIT')

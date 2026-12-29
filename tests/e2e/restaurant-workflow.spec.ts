@@ -63,6 +63,8 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     await expect(page.getByText('Users, Roles, TOTP MFA & Audit History')).toBeVisible();
 
     await page.getByRole('link', { name: 'Settings' }).click();
+    await expect(page.getByRole('button',{name:'Save payment methods'})).toBeVisible();
+    await expect(page.getByRole('checkbox',{name:'CASH',exact:true})).toBeChecked();
     await expect(
       page.getByText('Restaurant Settings, Receipt Customisation & Branch Config'),
     ).toBeVisible();

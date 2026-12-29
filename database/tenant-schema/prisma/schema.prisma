@@ -169,6 +169,8 @@ model TenantSettings {
 }
 
 model Branch {
+  paymentMethods PaymentMethod[] @default([CASH, CARD, BANK_TRANSFER, LANKA_QR, CREDIT, CHEQUE, GIFT_VOUCHER, STORE_CREDIT])
+  paymentVersion Int @default(1)
   id               String   @id @default(uuid())
   code             String   @unique
   name             String

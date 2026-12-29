@@ -1,3 +1,4 @@
+import { requirePaymentMethods } from '../../branches/payment-policy';
 import {
   BadRequestException,
   ConflictException,
@@ -280,6 +281,7 @@ export class MobileService {
       payload: params.input,
       handler: async () => {
         const result = await params.db.$transaction(async (tx) => {
+          await requirePaymentMethods(tx, params.input.branchId, params.input.payments);
           const lockedRows = await tx.$queryRaw<
             Array<{
               id: string;

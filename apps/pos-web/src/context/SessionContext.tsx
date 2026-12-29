@@ -28,6 +28,8 @@ export interface SessionBootstrap {
 }
 
 export interface BranchInfo {
+  paymentMethods: import('@nexora/types').PaymentMethod[];
+  paymentVersion: number;
   id: string;
   code: string;
   name: string;
