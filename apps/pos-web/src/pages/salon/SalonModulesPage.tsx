@@ -78,6 +78,49 @@ export function SalonAppointmentsPage(): React.JSX.Element {
     enabled: Boolean(activeBranch?.id),
   });
 
+  const servicesQuery = useQuery({
+    queryKey: ['salon-services'],
+    queryFn: () =>
+      apiFetch<
+        Array<{
+          id: string;
+          variantName: string;
+          durationMinutes: number;
+          defaultCommissionBps: number;
+          basePriceMinor: number;
+        }>
+      >('/salon/services'),
+  });
+
+  const packagesQuery = useQuery({
+    queryKey: ['salon-packages'],
+    queryFn: () =>
+      apiFetch<
+        Array<{
+          id: string;
+          code: string;
+          name: string;
+          usedSessions: number;
+          totalSessions: number;
+          status: string;
+        }>
+      >('/salon/packages'),
+  });
+
+  const commissionsQuery = useQuery({
+    queryKey: ['salon-commissions'],
+    queryFn: () =>
+      apiFetch<
+        Array<{
+          staffUserId: string;
+          staffName: string;
+          earnedMinor: number;
+          reversedMinor: number;
+          netCommissionMinor: number;
+        }>
+      >('/salon/reports/commissions'),
+  });
+
   const customersQuery = useQuery({
     queryKey: ['salon-customers'],
     queryFn: () => apiFetch<{ items: Array<{ id: string; name: string }> }>('/customers?pageSize=100'),
@@ -236,6 +279,85 @@ export function SalonAppointmentsPage(): React.JSX.Element {
           </table>
         </CardContent>
       </Card>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Card>
+          <CardHeader>
+            <CardTitle>SAL-02 — Service Catalogue &amp; Active Packages ({servicesQuery.data?.length ?? 0} / {packagesQuery.data?.length ?? 0})</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0 overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 border-y border-slate-200 text-slate-600">
+                <tr>
+                  <th className="px-3 py-2 text-left">Service / Package</th>
+                  <th className="px-3 py-2 text-right">Duration / Sessions</th>
+                  <th className="px-3 py-2 text-right">Base Price / Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {(servicesQuery.data ?? []).map((sv) => (
+                  <tr key={sv.id}>
+                    <td className="px-3 py-2 font-medium">{sv.variantName}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{sv.durationMinutes} min</td>
+                    <td className="px-3 py-2 text-right tabular-nums">
+                      {formatCurrencyMinor(sv.basePriceMinor, currency)}
+                    </td>
+                  </tr>
+                ))}
+                {(packagesQuery.data ?? []).map((pk) => (
+                  <tr key={pk.id}>
+                    <td className="px-3 py-2 font-medium">
+                      {pk.name} <span className="font-mono text-slate-400">({pk.code})</span>
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums">
+                      {pk.usedSessions} / {pk.totalSessions}
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <Badge tone={pk.status === 'ACTIVE' ? 'success' : 'neutral'}>
+                        {pk.status}
+                      </Badge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>SAL-03 — Staff Commission Statements (Reversal-Aware)</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0 overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 border-y border-slate-200 text-slate-600">
+                <tr>
+                  <th className="px-3 py-2 text-left">Staff</th>
+                  <th className="px-3 py-2 text-right">Earned</th>
+                  <th className="px-3 py-2 text-right">Reversed</th>
+                  <th className="px-3 py-2 text-right">Net</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {(commissionsQuery.data ?? []).map((c) => (
+                  <tr key={c.staffUserId}>
+                    <td className="px-3 py-2 font-medium">{c.staffName}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">
+                      {formatCurrencyMinor(c.earnedMinor, currency)}
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums text-red-700">
+                      {formatCurrencyMinor(c.reversedMinor, currency)}
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums font-semibold">
+                      {formatCurrencyMinor(c.netCommissionMinor, currency)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+      </div>
 
       <Modal open={resModal} onClose={() => setResModal(false)} title="Add Salon Chair / Treatment Room">
         <div className="space-y-3">

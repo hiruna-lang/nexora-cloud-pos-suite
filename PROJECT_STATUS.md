@@ -1,7 +1,7 @@
 # PROJECT_STATUS.md — Nexora Cloud POS Suite
 
 **Last Updated**: 2026-12-29  
-**Current Execution Stage**: **All 15 Commercial POS Product Editions Implemented & Verified in Isolated Dev/Test on Docker PostgreSQL 16 and Real Google Chrome** (`13` Commercial Editions in `TESTING` + `2` Healthcare Editions — Pharmacy & Clinic — Implemented in Isolated Fictional-Patient Dev Mode and `BLOCKED` from Commercial Production/Real PHI pending SLMC/NMRA/PDPA Review), plus **Universal POS Core**, **Super Admin Control Centre**, and **Public Demo Portal**.
+**Current Execution Stage**: **Hiruna's 43-Page Allocation Delivered & Verified (`SA-01`–`SA-08`, `POS-01`–`POS-09` incl. Restricted Cash-Only IndexedDB Offline Sync Centre, and Service/Sandbox Extensions `REST`/`BAK`/`CAF`/`SAL`/`PHA`/`CLN`)** on top of all 15 POS Product Editions (`13` Commercial Editions in `TESTING` + `2` Healthcare Editions — Pharmacy & Clinic — Implemented in Isolated Fictional-Patient Dev Mode and `BLOCKED` from Commercial Production/Real PHI pending SLMC/NMRA/PDPA Review). Full page-by-page register: [docs/HIRUNA_PAGE_ALLOCATION_REGISTER.md](./docs/HIRUNA_PAGE_ALLOCATION_REGISTER.md).
 
 ---
 
@@ -10,8 +10,8 @@
 | Component | Status | Actual Localhost / Path |
 | --- | --- | --- |
 | **PostgreSQL Runtime** | Running (`docker compose`, `postgres:16-alpine`, strict UTF-8, `embedded-postgres` removed, pre-cleanup backup retained at `C:\Users\hirun\.nexora-pos-backups\pre-cleanup-2026-12-23\`) | Control: `127.0.0.1:5432` (`posnew_pg_control_data`, `44.54 MiB` RAM), Tenant: `127.0.0.1:5433` (`posnew_pg_tenant_data`, `153.9 MiB` RAM) |
-| **Control-Plane DB** | Versioned SQL Migration (`20261223000000_init`) Deployed & Seeded | `nexora_control_plane` (Prisma Studio: `http://localhost:5556`) |
-| **Tenant Demo DB** | 5 Versioned SQL Migrations Deployed (`20261223000000_init`, `20261223000100_retail_fashion`, `20261223000200_supermarket_hardware_wholesale`, `20261223000300_mobile_autoparts_bookshop_cosmetics`, `20261223000400_bakery_cafe_salon_healthcare`) | `nexora_tenant_demo_restaurant` (Prisma Studio: `http://localhost:5555`) |
+| **Control-Plane DB** | 2 Versioned SQL Migrations Deployed (`20261223000000_init`, `20261229000100_hiruna_config_governance`) & Seeded | `nexora_control_plane` (Prisma Studio: `http://localhost:5556`) |
+| **Tenant Demo DB** | 6 Versioned SQL Migrations Deployed (`20261223000000_init`, `20261223000100_retail_fashion`, `20261223000200_supermarket_hardware_wholesale`, `20261223000300_mobile_autoparts_bookshop_cosmetics`, `20261223000400_bakery_cafe_salon_healthcare`, `20261229000100_hiruna_pos_governance_offline_service`) | `nexora_tenant_demo_restaurant` (Prisma Studio: `http://localhost:5555`) |
 | **NestJS API & Swagger** | Running | `http://localhost:4000/api/docs` (`/api/v1/health`) |
 | **Commercial POS Web** | Running (multi-edition isolated localhost demo via `?edition=<code_name>&mode=demo`) | `http://localhost:5173/` |
 | **Super Admin Control Centre** | Running | `http://localhost:5174/` |
@@ -20,16 +20,16 @@
 
 ---
 
-## 2. Automated Verification Summary (2026-12-23)
+## 2. Automated Verification Summary (2026-12-29)
 
 | Verification Gate | Command | Result | Coverage |
 | --- | --- | --- | --- |
 | **ESLint** | `pnpm lint` | **PASSED** (`0` errors, `0` warnings) | All 15 workspace packages & apps |
 | **Strict TypeScript** | `pnpm typecheck` | **PASSED** (`15/15` workspaces) | `strict: true` everywhere |
-| **Unit Tests (Vitest)** | `pnpm test:packages` | **PASSED** (`7/7` files, **`25/25`** tests) | `money`, `permissions`, `utilities`, `validation`, `configuration`, `printing`, `print-bridge` |
-| **Live Docker PG 16 Integration, Security & Concurrency (Jest)** | `TEST_TENANT_DATABASE_URL=... TEST_CONTROL_DATABASE_URL=... pnpm --filter @nexora/api test -- --runInBand` | **PASSED** (`10/10` suites, **`35/35`** tests, `0` failed) | Crypto/TOTP/PHI redaction; tenant/CSRF/entitlement guards; hardened OOXML `.xlsx` adversarial parser (`xlsx-parser.spec.ts` — ZIP traversal, zip-bomb ratio, XXE DOCTYPE/ENTITY, oversized XML, unsupported compression, valid parse); Universal Core + configurable `loyaltyEarnPerMinor`; Control Plane; all 15 industry editions including concurrent dual-IMEI sale lock, concurrent salon chair double-booking lock, single-deduction Bakery BOM, segregated Bookshop consignment & Cosmetics tester stock, and Healthcare boundary/FEFO/no-substitution/PHI-free audit guards |
-| **Playwright Real Chrome Acceptance** | `RUN_LIVE_E2E=1 pnpm exec playwright test tests/e2e/restaurant-workflow.spec.ts` | **PASSED** (**`15/15`** browser tests in `29.4s`, `0` failed) | Demo Portal, Super Admin Control Centre, and all 15 industry POS editions (Restaurant + SI/TA i18n, Retail, Fashion, Supermarket, Hardware, Wholesale, Mobile, Auto Parts, Bookshop, Cosmetics, Bakery, Café, Salon, Pharmacy dev sandbox, Clinic dev sandbox) |
-| **Production Builds** | `pnpm build` | **PASSED** (`15/15` workspaces) | `pos-web` core `26.22 kB` gzip + vendor `67.41 kB` gzip; lazy industry chunks: `Cafe` `1.80 kB`, `Healthcare` `2.17 kB`, `Salon` `2.31 kB`, `Cosmetics` `2.41 kB`, `Supermarket` `2.94 kB`, `AutoParts` `2.97 kB`, `Bakery` `3.02 kB`, `Trade` `3.04 kB`, `Bookshop` `3.06 kB`, `Retail` `3.72 kB`, `Fashion` `3.74 kB`, `Mobile` `3.88 kB`, `FloorPlan` `5.19 kB` |
+| **Unit Tests (Vitest)** | `pnpm test:packages` | **PASSED** (`7/7` files, **`27/27`** tests) | `money`, `permissions`, `utilities`, `validation`, `configuration` (incl. `SA-04` module incompatibility/dependency/healthcare guards & `SA-05`/`POS-04` same-edition multi-tenant effective config resolution), `printing`, `print-bridge` |
+| **Live Docker PG 16 Integration, Security & Concurrency (Jest)** | `TEST_TENANT_DATABASE_URL=... TEST_CONTROL_DATABASE_URL=... pnpm --filter @nexora/api test -- --runInBand` | **PASSED** (`11/11` suites, **`39/39`** tests, `0` failed in `30.7s`) | Crypto/TOTP/PHI redaction; tenant/CSRF/entitlement guards; hardened OOXML `.xlsx` parser; Universal Core; Control Plane; **Hiruna Allocation Suite (`hiruna-allocation.integration.spec.ts`)** covering `SA-02`–`SA-08` (idempotent onboarding, module validator, two same-edition configs + rollback, lifecycle guards, redacted audit logs & governance approvals), `POS-01`–`POS-09` (effective config cascade, versioned policy rules, reserved custom-field key blocking, redacted audit CSV exports, CASH-only idempotent Offline Sync Centre hard-blocking Healthcare & Card/QR), and `REST-04/05`, `BAK-01/04`, `CAF-02/03`, `SAL-01..04`, `PHA-01` batch quarantine; plus all 15 industry suites |
+| **Playwright Real Chrome Acceptance** | `RUN_LIVE_E2E=1 pnpm exec playwright test tests/e2e/restaurant-workflow.spec.ts` | **PASSED** (**`15/15`** browser tests in `37.4s`, `0` failed) | Demo Portal, Super Admin Control Centre (`SA-04`/`SA-06`/`SA-07`/`SA-08`), POS Settings/Policy/Offline Sync Centre (`POS-01`–`POS-09`, incl. Healthcare offline hard-block), and all 15 industry POS editions (Restaurant + Waitlist/Channel Fulfillment + SI/TA i18n, Retail, Fashion, Supermarket, Hardware, Wholesale, Mobile, Auto Parts, Bookshop, Cosmetics, Bakery Planner/Leftovers, Café Sold-Out/Public Display, Salon Services/Commissions, Pharmacy dev sandbox, Clinic dev sandbox + `CLN-03` blocked card) |
+| **Production Builds** | `pnpm build` | **PASSED** (`15/15` workspaces) | `pos-web` core `26.45 kB` gzip + vendor `67.41 kB` gzip; lazy chunks: `SettingsAndGovernancePages` `8.49 kB`, `Cafe` `2.39 kB`, `Cosmetics` `2.41 kB`, `Salon` `2.69 kB`, `Healthcare` `2.76 kB`, `Reservations` `2.84 kB`, `Supermarket` `2.94 kB`, `AutoParts` `2.97 kB`, `Trade` `3.04 kB`, `Bookshop` `3.06 kB`, `Bakery` `3.63 kB`, `Retail` `3.72 kB`, `Fashion` `3.74 kB`, `Mobile` `3.88 kB`, `FloorPlan` `5.19 kB` |
 | **Local API Concurrency Probe (Dev Host)** | 400 concurrent requests (10 simulated cashiers) against live NestJS API + Docker PG 16 | **MEASURED** (`0` errors) | `/health`: p50 `12.6ms`, p95 `31.2ms`, p99 `37.5ms` (`626 req/s`); `/public/demo-portal/catalog`: p50 `21.4ms`, p95 `32.1ms`, p99 `44.2ms` (`446 req/s`); `/branches`: p50 `45.7ms`, p95 `59.3ms`, p99 `63.0ms` (`208 req/s`); `/products?page=1&pageSize=25`: p50 `100.7ms`, p95 `139.4ms`, p99 `168.9ms` (`97 req/s`). **Note**: Local dev baseline only — `k6` is not installed locally and Hostinger KVM 1 capacity is **NOT YET CERTIFIED** until `tests/performance/checkout-load.k6.js` runs on an actual staging KVM 1 VPS. |
 
 ---
@@ -64,36 +64,3 @@
 3. **Physical POS Hardware Matrix**: Validate 58mm/80mm USB/LAN ESC/POS receipt printers, kitchen printers, cash drawers, barcode label printers, HID barcode scanners, and weighing scales via `apps/print-bridge`.
 4. **Sri Lankan Payment Gateway & Notification Providers**: Integrate and webhook-verify approved Card/LankaQR merchant providers and opt-in SMS/SMTP services (until then, external card/QR payments remain transparently recorded as `MANUAL_EXTERNAL`).
 5. **Healthcare Clinical, Pharmacy & PDPA Sign-Off**: Complete all sign-offs in `docs/requirements/HEALTHCARE_CLINICAL_QUESTIONNAIRE.md` before accepting any real patient record in Pharmacy POS or Clinic & Dispensary Management.
-
----
-
-## 5. Commercial, Finance and Industry Work on `feat/isara-commercial-and-finance` (2026-12-29)
-
-Not committed or reviewed yet. Page-by-page status and gaps: [ISARA_PAGE_REGISTER.md](./docs/requirements/ISARA_PAGE_REGISTER.md)
-(50 pages: 35 `TESTING`, 14 `IN_PROGRESS`, 1 `NOT_STARTED`; none `VERIFIED`).
-
-**New migrations, all additive**
-- Control plane: `20261229000000_commercial_lifecycle`
-- Tenant: `20261229000000_finance_operations`, `20261229000100_pricing_and_documents`
-
-**Checks run on 2026-12-29 (one Mac, PostgreSQL test databases, Google Chrome)**
-
-| Gate | Result |
-| --- | --- |
-| `pnpm lint`, `pnpm typecheck`, `pnpm build` | Passed |
-| `pnpm test:packages` | 25/25 |
-| API Jest with live PostgreSQL | 55/55 |
-| Playwright | 27/27 |
-
-**Defects fixed in earlier work**
-- Bookshop, salon, bakery, mobile, auto parts, cosmetics and pharmacy endpoints answered 500 as soon as they had money
-  values to return.
-- The till charged the list price although the server applied promotions and customer prices.
-- Restaurant bills sent 125% of the total as payment and ignored modifier prices.
-- Most endpoints did not check the user's branch.
-- Cash taken on a trade delivery invoice never reached the register shift.
-- Returning a trade unit such as a box restocked one piece.
-- A quotation could become two orders, and a cheque could clear twice. A bounced cheque now restores the balance.
-
-**Known limits**: scheduled reports, file storage for attachments and signed contracts, online orders (RET-03), school
-preorders, replenishment campaigns and automatic payment matching are not built. Physical printing was not tested.

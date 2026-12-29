@@ -15,6 +15,7 @@ import {
   transferTableSchema,
   updateKotStatusSchema,
   updateReservationStatusSchema,
+  updateRestaurantFulfillmentSchema,
   uuidSchema,
   type AddRestaurantOrderItemsInput,
   type CreateReservationInput,
@@ -24,6 +25,7 @@ import {
   type MergeRestaurantOrdersInput,
   type UpdateKotStatusInput,
   type UpdateReservationStatusInput,
+  type UpdateRestaurantFulfillmentInput,
 } from '@nexora/validation';
 import { z } from 'zod';
 import {
@@ -315,6 +317,36 @@ export class RestaurantController {
   ) {
     assertUserBranchAccess(user.branchIds, branchId);
     return this.restaurantService.getTableTurnoverReport(req.tenantDb!, branchId, from, to);
+  }
+
+  @Get('orders/channels')
+  @RequirePermissions(PERMISSIONS.RESTAURANT_ORDER_WRITE)
+  listChannelOrders(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('branchId') branchId: string,
+  ) {
+    assertUserBranchAccess(user.branchIds, branchId);
+    return this.restaurantService.listChannelOrders(req.tenantDb!, branchId);
+  }
+
+  @Patch('orders/:orderId/fulfillment')
+  @RequirePermissions(PERMISSIONS.RESTAURANT_ORDER_WRITE)
+  updateFulfillment(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('orderId') orderId: string,
+    @Body(new ZodValidationPipe(updateRestaurantFulfillmentSchema))
+    body: UpdateRestaurantFulfillmentInput,
+  ) {
+    return this.restaurantService.updateOrderFulfillment({
+      db: req.tenantDb!,
+      orderId,
+      fulfillmentStatus: body.fulfillmentStatus,
+      deliveryAddress: body.deliveryAddress,
+      customerContact: body.customerContact,
+      actorUserId: user.id,
+    });
   }
 
   @Get('reports/kitchen-prep-time')

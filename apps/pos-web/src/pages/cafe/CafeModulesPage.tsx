@@ -55,6 +55,35 @@ export function CafeCounterPage(): React.JSX.Element {
     enabled: Boolean(activeBranch?.id),
   });
 
+  const menuAvailQuery = useQuery({
+    queryKey: ['cafe-menu-availability'],
+    queryFn: () =>
+      apiFetch<
+        Array<{ id: string; sku: string; name: string; sellingPriceMinor: number; isSoldOut: boolean }>
+      >('/cafe/menu/availability'),
+  });
+
+  const publicDisplayQuery = useQuery({
+    queryKey: ['cafe-public-display', activeBranch?.id],
+    queryFn: () =>
+      apiFetch<Array<{ id: string; tokenNumber: string; orderType: string; status: string }>>(
+        `/cafe/queue/public-display?branchId=${activeBranch?.id ?? ''}`,
+      ),
+    enabled: Boolean(activeBranch?.id),
+  });
+
+  const toggleSoldOutMutation = useMutation({
+    mutationFn: ({ variantId, isSoldOut }: { variantId: string; isSoldOut: boolean }) =>
+      apiFetch(`/cafe/menu/${variantId}/sold-out`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isSoldOut }),
+      }),
+    onSuccess: async () => {
+      setFeedback({ tone: 'success', text: 'Menu item availability updated (API checkout guard active).' });
+      await qc.invalidateQueries({ queryKey: ['cafe-menu-availability'] });
+    },
+  });
+
   const createQueueMutation = useMutation({
     mutationFn: () =>
       apiFetch('/cafe/queue', {
@@ -250,6 +279,74 @@ export function CafeCounterPage(): React.JSX.Element {
             {ready.length === 0 ? (
               <div className="text-xs text-slate-500 py-4 text-center">No orders awaiting pickup.</div>
             ) : null}
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Card>
+          <CardHeader>
+            <CardTitle>CAF-03 — Instant Menu Sold-Out Controls</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0 overflow-x-auto max-h-64">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 border-y border-slate-200 text-slate-600">
+                <tr>
+                  <th className="px-3 py-2 text-left">SKU</th>
+                  <th className="px-3 py-2 text-left">Item</th>
+                  <th className="px-3 py-2 text-left">State</th>
+                  <th className="px-3 py-2 text-right">Toggle</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {(menuAvailQuery.data ?? []).slice(0, 12).map((item) => (
+                  <tr key={item.id}>
+                    <td className="px-3 py-2 font-mono">{item.sku}</td>
+                    <td className="px-3 py-2 font-medium">{item.name}</td>
+                    <td className="px-3 py-2">
+                      <Badge tone={item.isSoldOut ? 'danger' : 'success'}>
+                        {item.isSoldOut ? 'SOLD OUT' : 'AVAILABLE'}
+                      </Badge>
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          toggleSoldOutMutation.mutate({
+                            variantId: item.id,
+                            isSoldOut: !item.isSoldOut,
+                          })
+                        }
+                      >
+                        {item.isSoldOut ? 'Restock' : 'Mark Sold Out'}
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>CAF-02 — Privacy-Safe Public Collection Feed ({publicDisplayQuery.data?.length ?? 0})</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 text-xs">
+            <div className="text-slate-500">
+              Customer names and private notes are stripped from the public pickup screen feed.
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {(publicDisplayQuery.data ?? []).map((p) => (
+                <div
+                  key={p.id}
+                  className="rounded border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono font-bold"
+                >
+                  {p.tokenNumber} • {p.status}
+                </div>
+              ))}
+            </div>
           </CardContent>
         </Card>
       </div>

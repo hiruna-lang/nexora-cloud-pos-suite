@@ -20,7 +20,6 @@ import {
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
-  BarChart3,
   Building2,
   CreditCard,
   FileSpreadsheet,
@@ -31,7 +30,6 @@ import {
   LogOut,
   PackageCheck,
   Server,
-  Tags,
   ShieldAlert,
   TestTube2,
 } from 'lucide-react';
@@ -40,10 +38,10 @@ import {
   SubscriptionsAndContractsSection,
 } from './components/BillingAndContractsSection';
 import {
-  CommercialReportsSection,
-  PlansSection,
-  QuotationsSection,
-} from './components/CommercialSection';
+  ClientConfigManagerModal,
+  GovernanceAndSessionsSection,
+  ModuleRegistryAndReadinessSection,
+} from './components/ClientConfigAndGovernanceSection';
 import {
   AdminsMfaAndAuditSection,
   LeadsAndTrialsSection,
@@ -61,11 +59,8 @@ type SectionKey =
   | 'products'
   | 'clients'
   | 'demos'
-  | 'plans'
-  | 'quotations'
   | 'subscriptions'
   | 'invoices'
-  | 'commercial-reports'
   | 'infrastructure'
   | 'support'
   | 'security';
@@ -97,6 +92,10 @@ function SuperAdminConsole(): React.JSX.Element {
   const [clientModalOpen, setClientModalOpen] = React.useState(false);
   const [clientSearch, setClientSearch] = React.useState('');
   const [editingProduct, setEditingProduct] = React.useState<DbProductEdition | null>(null);
+  const [configuringClient, setConfiguringClient] = React.useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const [prodEditForm, setProdEditForm] = React.useState({
     readinessStatus: 'PLANNED' as DbProductEdition['readinessStatus'],
     demoPublished: false,
@@ -221,7 +220,10 @@ function SuperAdminConsole(): React.JSX.Element {
     mutationFn: () =>
       adminFetch('/control-plane/clients', {
         method: 'POST',
-        body: JSON.stringify(newBiz),
+        body: JSON.stringify({
+          ...newBiz,
+          idempotencyKey: `onb-${newBiz.subdomain.trim() || 'client'}-${newBiz.productEditionCode}`,
+        }),
       }),
     onSuccess: async () => {
       setClientModalOpen(false);
@@ -382,11 +384,8 @@ function SuperAdminConsole(): React.JSX.Element {
     { key: 'products', label: 'POS Products (15)', icon: PackageCheck },
     { key: 'clients', label: 'Clients & Onboarding', icon: Building2 },
     { key: 'demos', label: 'Leads & Private Trials', icon: TestTube2 },
-    { key: 'plans', label: 'Plans & Pricing', icon: Tags },
-    { key: 'quotations', label: 'Quotations', icon: FileSpreadsheet },
     { key: 'subscriptions', label: 'Subscriptions & Contracts', icon: FileText },
     { key: 'invoices', label: 'Nexora Invoices & Pay', icon: CreditCard },
-    { key: 'commercial-reports', label: 'Commercial Reports', icon: BarChart3 },
     { key: 'infrastructure', label: 'Servers, Backups & Releases', icon: Server },
     { key: 'support', label: 'Support & Access Grants', icon: LifeBuoy },
     { key: 'security', label: 'Admins, MFA & Audit', icon: KeyRound },
@@ -645,6 +644,7 @@ function SuperAdminConsole(): React.JSX.Element {
                 ))}
               </tbody>
             </DataTable>
+            <ModuleRegistryAndReadinessSection />
           </>
         ) : null}
 
@@ -711,6 +711,13 @@ function SuperAdminConsole(): React.JSX.Element {
                       ) : null}
                       <Button
                         size="sm"
+                        variant="outline"
+                        onClick={() => setConfiguringClient({ id: c.id, name: c.businessName })}
+                      >
+                        Config &amp; Lifecycle
+                      </Button>
+                      <Button
+                        size="sm"
                         variant="ghost"
                         onClick={() =>
                           queueDeployMutation.mutate({
@@ -727,19 +734,29 @@ function SuperAdminConsole(): React.JSX.Element {
                 ))}
               </tbody>
             </DataTable>
+            <ModuleRegistryAndReadinessSection />
           </>
         ) : null}
 
         {section === 'demos' ? <LeadsAndTrialsSection /> : null}
-        {section === 'plans' ? <PlansSection /> : null}
-        {section === 'quotations' ? <QuotationsSection /> : null}
-        {section === 'commercial-reports' ? <CommercialReportsSection /> : null}
         {section === 'subscriptions' ? <SubscriptionsAndContractsSection /> : null}
         {section === 'invoices' ? <NexoraInvoicesSection /> : null}
         {section === 'infrastructure' ? <InfrastructureAndReleasesSection /> : null}
         {section === 'support' ? <SupportTicketsAndGrantsSection /> : null}
-        {section === 'security' ? <AdminsMfaAndAuditSection /> : null}
+        {section === 'security' ? (
+          <>
+            <AdminsMfaAndAuditSection />
+            <GovernanceAndSessionsSection />
+          </>
+        ) : null}
       </main>
+
+      <ClientConfigManagerModal
+        clientId={configuringClient?.id ?? null}
+        clientName={configuringClient?.name ?? ''}
+        onClose={() => setConfiguringClient(null)}
+        onFeedback={setFeedback}
+      />
 
       <Modal
         open={Boolean(editingProduct)}

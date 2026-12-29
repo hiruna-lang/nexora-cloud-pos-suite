@@ -159,6 +159,15 @@ const CORE_NAV_ITEMS: ProductNavItem[] = [
     group: 'ADMIN',
   },
   {
+    id: 'offline-sync',
+    label: 'Offline Sync Centre',
+    path: '/offline-sync',
+    icon: 'WifiOff',
+    requiredModule: 'core.pos',
+    requiredPermissions: [PERMISSIONS.POS_SELL],
+    group: 'ADMIN',
+  },
+  {
     id: 'settings',
     label: 'Settings',
     path: '/settings',
@@ -896,4 +905,246 @@ export function getVisibleNavigation(
       moduleSet.has(item.requiredModule) &&
       item.requiredPermissions.every((perm) => permSet.has(perm)),
   );
+}
+
+// ============================================================================
+// HIRUNA M1 — TYPED MODULE COMPATIBILITY REGISTRY & EFFECTIVE CONFIG CASCADE
+// ============================================================================
+
+export interface ModuleMetadata {
+  code: FeatureModuleCode;
+  label: string;
+  category: 'CORE' | 'HOSPITALITY' | 'RETAIL_TRADE' | 'SERVICE' | 'HEALTHCARE';
+  dependsOn: FeatureModuleCode[];
+  incompatibleWith: FeatureModuleCode[];
+  requiresHealthcareBoundary: boolean;
+  schemaVersion: number;
+}
+
+const HOSPITALITY_AND_SERVICE_MODULES: FeatureModuleCode[] = [
+  'restaurant.tables',
+  'restaurant.kot',
+  'restaurant.kds',
+  'restaurant.recipes',
+  'bakery.production',
+  'bakery.custom_orders',
+  'cafe.counter_queue',
+  'salon.appointments',
+  'salon.commissions',
+];
+
+const HEALTHCARE_MODULES: FeatureModuleCode[] = [
+  'pharmacy.batches',
+  'pharmacy.prescriptions',
+  'clinic.patients',
+  'clinic.encounters',
+  'clinic.dispensary',
+];
+
+export const MODULE_REGISTRY: Record<FeatureModuleCode, ModuleMetadata> = {
+  'core.pos': { code: 'core.pos', label: 'POS Billing Core', category: 'CORE', dependsOn: [], incompatibleWith: [], requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'core.catalogue': { code: 'core.catalogue', label: 'Product & Service Catalogue', category: 'CORE', dependsOn: [], incompatibleWith: [], requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'core.inventory': { code: 'core.inventory', label: 'Inventory Ledger', category: 'CORE', dependsOn: ['core.catalogue'], incompatibleWith: [], requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'core.purchasing': { code: 'core.purchasing', label: 'Purchasing & GRN', category: 'CORE', dependsOn: ['core.inventory'], incompatibleWith: [], requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'core.customers': { code: 'core.customers', label: 'Customers & Credit', category: 'CORE', dependsOn: [], incompatibleWith: [], requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'core.shifts': { code: 'core.shifts', label: 'Cash Register Shifts', category: 'CORE', dependsOn: ['core.pos'], incompatibleWith: [], requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'core.returns': { code: 'core.returns', label: 'Returns & Credit Notes', category: 'CORE', dependsOn: ['core.pos'], incompatibleWith: [], requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'core.expenses': { code: 'core.expenses', label: 'Operational Expenses', category: 'CORE', dependsOn: [], incompatibleWith: [], requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'core.reports': { code: 'core.reports', label: 'Reports & Exports', category: 'CORE', dependsOn: [], incompatibleWith: [], requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'core.printing': { code: 'core.printing', label: 'Thermal & A4 Printing', category: 'CORE', dependsOn: [], incompatibleWith: [], requiresHealthcareBoundary: false, schemaVersion: 1 },
+
+  'restaurant.tables': { code: 'restaurant.tables', label: 'Restaurant Floor Plan & Tables', category: 'HOSPITALITY', dependsOn: ['core.pos'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'restaurant.kot': { code: 'restaurant.kot', label: 'Kitchen/Bar Order Tickets (KOT/BOT)', category: 'HOSPITALITY', dependsOn: ['core.pos'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'restaurant.kds': { code: 'restaurant.kds', label: 'Kitchen Display System (KDS)', category: 'HOSPITALITY', dependsOn: ['restaurant.kot'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'restaurant.recipes': { code: 'restaurant.recipes', label: 'Recipes, BOM & Wastage', category: 'HOSPITALITY', dependsOn: ['core.inventory'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+
+  'bakery.production': { code: 'bakery.production', label: 'Bakery BOM Production Batches', category: 'HOSPITALITY', dependsOn: ['core.inventory'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'bakery.custom_orders': { code: 'bakery.custom_orders', label: 'Custom Cake Orders & Calendar', category: 'HOSPITALITY', dependsOn: ['bakery.production', 'core.customers'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'cafe.counter_queue': { code: 'cafe.counter_queue', label: 'Café Counter Queue & Collection', category: 'HOSPITALITY', dependsOn: ['core.pos'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+
+  'salon.appointments': { code: 'salon.appointments', label: 'Salon Appointments & Resources', category: 'SERVICE', dependsOn: ['core.customers'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'salon.commissions': { code: 'salon.commissions', label: 'Salon Staff Commissions & Tips', category: 'SERVICE', dependsOn: ['salon.appointments'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+
+  'retail.promotions': { code: 'retail.promotions', label: 'Promotions, Vouchers & Loyalty', category: 'RETAIL_TRADE', dependsOn: ['core.pos'], incompatibleWith: [], requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'fashion.variants': { code: 'fashion.variants', label: 'Fashion Variant Matrix & Layaway', category: 'RETAIL_TRADE', dependsOn: ['core.inventory'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'supermarket.weighted_barcodes': { code: 'supermarket.weighted_barcodes', label: 'Weighted/Price EAN-13 Scale Barcodes', category: 'RETAIL_TRADE', dependsOn: ['core.pos'], incompatibleWith: [], requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'supermarket.fefo': { code: 'supermarket.fefo', label: 'Strict FEFO Expiry Batch Engine', category: 'RETAIL_TRADE', dependsOn: ['core.inventory'], incompatibleWith: [], requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'hardware.quotations': { code: 'hardware.quotations', label: 'B2B Quotations, Orders & Deliveries', category: 'RETAIL_TRADE', dependsOn: ['core.inventory', 'core.customers'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'wholesale.orders': { code: 'wholesale.orders', label: 'Wholesale Tiers & Pick/Pack', category: 'RETAIL_TRADE', dependsOn: ['hardware.quotations'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'mobile.imei': { code: 'mobile.imei', label: 'Dual-IMEI / Serialised Device Control', category: 'RETAIL_TRADE', dependsOn: ['core.inventory'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'mobile.repairs': { code: 'mobile.repairs', label: 'Repair Job Cards & Parts', category: 'RETAIL_TRADE', dependsOn: ['mobile.imei'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'auto_parts.fitment': { code: 'auto_parts.fitment', label: 'OEM & Verified Vehicle Fitment', category: 'RETAIL_TRADE', dependsOn: ['core.catalogue'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'bookshop.isbn': { code: 'bookshop.isbn', label: 'ISBN-10/13 & School Booklists', category: 'RETAIL_TRADE', dependsOn: ['core.catalogue'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'bookshop.consignment': { code: 'bookshop.consignment', label: 'Segregated Publisher Consignment', category: 'RETAIL_TRADE', dependsOn: ['bookshop.isbn'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+  'cosmetics.testers': { code: 'cosmetics.testers', label: 'Segregated Non-Sellable Tester Stock', category: 'RETAIL_TRADE', dependsOn: ['core.inventory'], incompatibleWith: HEALTHCARE_MODULES, requiresHealthcareBoundary: false, schemaVersion: 1 },
+
+  'pharmacy.batches': { code: 'pharmacy.batches', label: 'Medicine FEFO & Recall Trace [Healthcare]', category: 'HEALTHCARE', dependsOn: ['core.inventory'], incompatibleWith: HOSPITALITY_AND_SERVICE_MODULES, requiresHealthcareBoundary: true, schemaVersion: 1 },
+  'pharmacy.prescriptions': { code: 'pharmacy.prescriptions', label: 'Prescription Verification & Dispensing [Healthcare]', category: 'HEALTHCARE', dependsOn: ['pharmacy.batches'], incompatibleWith: HOSPITALITY_AND_SERVICE_MODULES, requiresHealthcareBoundary: true, schemaVersion: 1 },
+  'clinic.patients': { code: 'clinic.patients', label: 'Isolated Patient Registry & Queue [Healthcare]', category: 'HEALTHCARE', dependsOn: ['core.pos'], incompatibleWith: HOSPITALITY_AND_SERVICE_MODULES, requiresHealthcareBoundary: true, schemaVersion: 1 },
+  'clinic.encounters': { code: 'clinic.encounters', label: 'Doctor Signed Clinical Encounters [Healthcare]', category: 'HEALTHCARE', dependsOn: ['clinic.patients'], incompatibleWith: HOSPITALITY_AND_SERVICE_MODULES, requiresHealthcareBoundary: true, schemaVersion: 1 },
+  'clinic.dispensary': { code: 'clinic.dispensary', label: 'Clinic Partial Dispensary [Healthcare]', category: 'HEALTHCARE', dependsOn: ['clinic.patients', 'pharmacy.batches', 'pharmacy.prescriptions'], incompatibleWith: HOSPITALITY_AND_SERVICE_MODULES, requiresHealthcareBoundary: true, schemaVersion: 1 },
+};
+
+export interface ModuleValidationResult {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  requiresHealthcareBoundary: boolean;
+}
+
+/**
+ * Validates requested module sets with deny-by-default rules:
+ * - Rejects unknown module codes
+ * - Rejects missing dependencies
+ * - Rejects incompatible hybrid combinations (e.g., Restaurant + Clinic)
+ * - Blocks healthcare module activation on non-HEALTHCARE production environments
+ */
+export function validateModuleCombination(params: {
+  editionCode: ProductEditionCode;
+  environment: 'PRODUCTION' | 'DEMO' | 'HEALTHCARE';
+  modules: ReadonlyArray<string>;
+  allowHealthcareProductionActivation?: boolean;
+}): ModuleValidationResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const unique = Array.from(new Set(params.modules));
+  const moduleSet = new Set<string>(unique);
+  let requiresHealthcareBoundary = PRODUCT_REGISTRY[params.editionCode].requiresHealthcareBoundary;
+
+  for (const mod of unique) {
+    if (!(mod in MODULE_REGISTRY)) {
+      errors.push(`Unknown module code rejected (deny-by-default): ${mod}`);
+      continue;
+    }
+    const meta = MODULE_REGISTRY[mod as FeatureModuleCode];
+    if (meta.requiresHealthcareBoundary) {
+      requiresHealthcareBoundary = true;
+    }
+    for (const dep of meta.dependsOn) {
+      if (!moduleSet.has(dep)) {
+        errors.push(`Module "${mod}" requires dependency "${dep}" to be enabled.`);
+      }
+    }
+    for (const inc of meta.incompatibleWith) {
+      if (moduleSet.has(inc)) {
+        errors.push(`Incompatible hybrid rejected: "${mod}" cannot be combined with "${inc}".`);
+      }
+    }
+  }
+
+  if (requiresHealthcareBoundary && params.environment === 'PRODUCTION') {
+    errors.push(
+      'Healthcare modules/editions cannot be enabled in a commercial PRODUCTION environment. Dedicated HEALTHCARE boundary and clinical/regulatory sign-off are required.',
+    );
+  }
+  if (
+    requiresHealthcareBoundary &&
+    params.environment === 'HEALTHCARE' &&
+    !params.allowHealthcareProductionActivation
+  ) {
+    errors.push(
+      'Healthcare production activation remains BLOCKED pending SLMC, NMRA, and PDPA sign-off.',
+    );
+  }
+  if (requiresHealthcareBoundary && params.environment === 'DEMO') {
+    warnings.push('Healthcare sandbox active: strictly fictional dev/demo patient records only.');
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    warnings,
+    requiresHealthcareBoundary,
+  };
+}
+
+export interface EffectiveConfigInput {
+  editionCode: ProductEditionCode;
+  environment: 'PRODUCTION' | 'DEMO' | 'HEALTHCARE';
+  revision: number;
+  planLimits: { branchLimit: number; terminalLimit: number; userLimit: number };
+  tenantEnabledModules: ReadonlyArray<FeatureModuleCode>;
+  tenantSettings?: {
+    businessName?: string;
+    defaultLocale?: string;
+    receiptPaperWidth?: string;
+    defaultServiceChargeBps?: number;
+    allowNegativeStock?: boolean;
+    loyaltyEarnPerMinor?: number;
+    offlineCashEnabled?: boolean;
+  };
+  branchOverride?: {
+    branchId: string;
+    serviceChargeBps?: number | null;
+    receiptHeader?: string | null;
+    receiptFooter?: string | null;
+  };
+  terminalOverride?: {
+    terminalId: string;
+    paperWidth?: string;
+  };
+  customFields?: Array<{
+    entityType: string;
+    fieldKey: string;
+    label: string;
+    fieldType: string;
+    isRequired: boolean;
+    isVisible: boolean;
+  }>;
+  userPermissions?: ReadonlyArray<string>;
+}
+
+/**
+ * Deterministic hierarchical configuration resolver:
+ * Platform defaults -> Edition defaults -> Plan limits -> Tenant revision -> Branch override -> Terminal override.
+ */
+export function resolveEffectiveConfig(input: EffectiveConfigInput) {
+  const edition = PRODUCT_REGISTRY[input.editionCode];
+  // Deny-by-default: only allow valid registered modules that pass tenant enablement
+  const allowedModules = input.tenantEnabledModules.filter((m) => m in MODULE_REGISTRY);
+  const isHealthcare =
+    edition.requiresHealthcareBoundary ||
+    allowedModules.some((m) => MODULE_REGISTRY[m].requiresHealthcareBoundary);
+
+  const effectiveServiceChargeBps =
+    input.branchOverride?.serviceChargeBps !== undefined &&
+    input.branchOverride.serviceChargeBps !== null
+      ? input.branchOverride.serviceChargeBps
+      : (input.tenantSettings?.defaultServiceChargeBps ?? 0);
+
+  const effectivePaperWidth =
+    input.terminalOverride?.paperWidth ?? input.tenantSettings?.receiptPaperWidth ?? '80mm';
+
+  // Strictly block offline cash queueing for Healthcare editions
+  const offlineCashAllowed = !isHealthcare && (input.tenantSettings?.offlineCashEnabled ?? true);
+
+  const visibleNavigation = input.userPermissions
+    ? getVisibleNavigation(input.editionCode, allowedModules, input.userPermissions)
+    : [];
+
+  return {
+    schemaVersion: 1,
+    revision: input.revision,
+    editionCode: input.editionCode,
+    editionName: edition.name,
+    environment: input.environment,
+    requiresHealthcareBoundary: isHealthcare,
+    enabledModules: allowedModules,
+    limits: input.planLimits,
+    effectiveSettings: {
+      businessName: input.tenantSettings?.businessName ?? edition.name,
+      currencyCode: 'LKR',
+      timezone: 'Asia/Colombo',
+      locale: input.tenantSettings?.defaultLocale ?? 'en-LK',
+      serviceChargeBps: effectiveServiceChargeBps,
+      receiptPaperWidth: effectivePaperWidth,
+      receiptHeader: input.branchOverride?.receiptHeader ?? null,
+      receiptFooter: input.branchOverride?.receiptFooter ?? null,
+      allowNegativeStock: isHealthcare ? false : (input.tenantSettings?.allowNegativeStock ?? false),
+      loyaltyEarnPerMinor: input.tenantSettings?.loyaltyEarnPerMinor ?? 10000,
+      offlineCashAllowed,
+    },
+    customFields: (input.customFields ?? []).filter((f) => f.isVisible),
+    visibleNavPaths: visibleNavigation.map((n) => n.path),
+  };
 }

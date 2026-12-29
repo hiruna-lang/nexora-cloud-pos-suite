@@ -4,22 +4,30 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { PRODUCT_REGISTRY } from '@nexora/configuration';
-import type { ControlPrisma } from '@nexora/db-control';
-import type { ProductEditionCode } from '@nexora/types';
+import {
+  MODULE_REGISTRY,
+  PRODUCT_REGISTRY,
+  resolveEffectiveConfig,
+  validateModuleCombination,
+} from '@nexora/configuration';
+import { DEFAULT_ROLE_PERMISSIONS, ROLE_CODES } from '@nexora/permissions';
+import type { FeatureModuleCode, ProductEditionCode } from '@nexora/types';
 import { toCsv } from '@nexora/utilities';
 import type {
   ApproveSupportAccessGrantInput,
+  ClientLifecycleTransitionInput,
   ConvertTrialToClientInput,
   CreateAdminUserInput,
   CreateClientInput,
   CreateContractInput,
+  CreateGovernanceRequestInput,
   CreateNexoraInvoiceInput,
   CreatePrivateTrialInput,
   CreateSoftwareReleaseInput,
   CreateSubscriptionInput,
   CreateSupportTicketInput,
   ExtendDemoInput,
+  PublishClientConfigRevisionInput,
   RecordBackupJobInput,
   RecordNexoraPaymentInput,
   RequestSupportAccessGrantInput,
@@ -27,6 +35,7 @@ import type {
   UpdateProductEditionInput,
   UpdateSupportTicketInput,
   UpsertServerNodeInput,
+  ValidateModuleCombinationInput,
 } from '@nexora/validation';
 import { getEnv } from '../../common/config/env';
 import { CryptoService } from '../../common/crypto/crypto.service';
@@ -80,11 +89,11 @@ export class ControlPlaneService {
       }),
       this.db.nexoraInvoice.aggregate({
         where: { status: { in: ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'] } },
-        _sum: { amountMinor: true, paidMinor: true, creditedMinor: true },
+        _sum: { amountMinor: true, paidMinor: true },
         _count: { id: true },
       }),
       this.db.subscription.aggregate({
-        where: { status: { in: ['ACTIVE', 'RENEWAL_DUE', 'GRACE_PERIOD'] } },
+        where: { status: 'ACTIVE' },
         _sum: { annualHostingMinor: true, annualMaintMinor: true },
       }),
       this.db.serverNode.findMany({ orderBy: { hostname: 'asc' } }),
@@ -103,9 +112,7 @@ export class ControlPlaneService {
     ]);
 
     const outstandingMinor =
-      (outstandingInvoices._sum.amountMinor ?? 0n) -
-      (outstandingInvoices._sum.paidMinor ?? 0n) -
-      (outstandingInvoices._sum.creditedMinor ?? 0n);
+      (outstandingInvoices._sum.amountMinor ?? 0n) - (outstandingInvoices._sum.paidMinor ?? 0n);
     const arrMinor =
       (activeSubscriptions._sum.annualHostingMinor ?? 0n) +
       (activeSubscriptions._sum.annualMaintMinor ?? 0n);
@@ -222,16 +229,20 @@ export class ControlPlaneService {
   /**
    * Registers a new commercial client and initiates safe, assisted 13-step onboarding
    * using allowlisted deployment templates (never executes raw shell commands).
+   * Idempotent via optional `idempotencyKey` so SA-03 retries never create duplicate tenants.
    */
   async createClient(params: { input: CreateClientInput; adminUserId: string }) {
-    return this.db.$transaction((tx) => this.createClientTx(tx, params));
-  }
+    if (params.input.idempotencyKey) {
+      const existingByKey = await this.db.client.findUnique({
+        where: { idempotencyKey: params.input.idempotencyKey },
+      });
+      if (existingByKey) {
+        const { encryptedDbUri: _redacted, ...safeExisting } = existingByKey;
+        return serializeSafeJson({ ...safeExisting, replayed: true });
+      }
+    }
 
-  private async createClientTx(
-    tx: ControlPrisma.TransactionClient,
-    params: { input: CreateClientInput; adminUserId: string },
-  ) {
-    const existingSub = await tx.client.findUnique({
+    const existingSub = await this.db.client.findUnique({
       where: { subdomain: params.input.subdomain },
     });
     if (existingSub) {
@@ -241,7 +252,7 @@ export class ControlPlaneService {
       });
     }
 
-    const edition = await tx.productEdition.findUnique({
+    const edition = await this.db.productEdition.findUnique({
       where: { code: params.input.productEditionCode },
     });
     if (!edition) {
@@ -257,54 +268,72 @@ export class ControlPlaneService {
 
     const renewalDate = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
 
-    const created = await tx.client.create({
-      data: {
-        referenceCode: refCode,
-        businessName: params.input.businessName,
-        businessCategory: params.input.businessCategory,
-        registrationNumber: params.input.registrationNumber,
-        contactName: params.input.contactName,
-        contactEmail: params.input.contactEmail,
-        contactPhone: params.input.contactPhone,
-        address: params.input.address,
-        productEditionId: edition.id,
-        environment,
-        subdomain: params.input.subdomain,
-        databaseRef,
-        encryptedDbUri,
-        enabledModules: edition.defaultModules,
-        branchLimit: params.input.branchLimit,
-        terminalLimit: params.input.terminalLimit,
-        status: 'DEVELOPMENT',
-        onboardingStep: 6,
-        renewalDate,
-        subscriptions: {
-          create: {
-            planName: `${edition.name} Commercial Plan`,
-            setupFeeMinor: BigInt(params.input.setupFeeMinor),
-            annualHostingMinor: BigInt(params.input.annualFeeMinor),
-            startDate: new Date(),
-            expiryDate: renewalDate,
-            renewalDate,
-            status: 'ACTIVE',
+    const created = await this.db.$transaction(async (tx) => {
+      const client = await tx.client.create({
+        data: {
+          idempotencyKey: params.input.idempotencyKey,
+          referenceCode: refCode,
+          businessName: params.input.businessName,
+          businessCategory: params.input.businessCategory,
+          registrationNumber: params.input.registrationNumber,
+          contactName: params.input.contactName,
+          contactEmail: params.input.contactEmail,
+          contactPhone: params.input.contactPhone,
+          address: params.input.address,
+          productEditionId: edition.id,
+          environment,
+          subdomain: params.input.subdomain,
+          databaseRef,
+          encryptedDbUri,
+          enabledModules: edition.defaultModules,
+          branchLimit: params.input.branchLimit,
+          terminalLimit: params.input.terminalLimit,
+          status: 'DEVELOPMENT',
+          onboardingStep: 6,
+          activeConfigRevision: 1,
+          renewalDate,
+          configRevisions: {
+            create: {
+              revision: 1,
+              enabledModules: edition.defaultModules,
+              branchLimit: params.input.branchLimit,
+              terminalLimit: params.input.terminalLimit,
+              userLimit: 10,
+              changeSummary: 'Initial edition baseline configuration',
+              status: 'PUBLISHED',
+              createdById: params.adminUserId,
+            },
+          },
+          subscriptions: {
+            create: {
+              planName: `${edition.name} Commercial Plan`,
+              setupFeeMinor: BigInt(params.input.setupFeeMinor),
+              annualHostingMinor: BigInt(params.input.annualFeeMinor),
+              startDate: new Date(),
+              expiryDate: renewalDate,
+              renewalDate,
+              status: 'ACTIVE',
+            },
           },
         },
-      },
-    });
+      });
 
-    await tx.adminAuditLog.create({
-      data: {
-        adminUserId: params.adminUserId,
-        action: 'CLIENT.REGISTERED',
-        entityType: 'Client',
-        entityId: created.id,
-        metadata: {
-          referenceCode: refCode,
-          subdomain: params.input.subdomain,
-          edition: edition.code,
-          environment,
+      await tx.adminAuditLog.create({
+        data: {
+          adminUserId: params.adminUserId,
+          action: 'CLIENT.REGISTERED',
+          entityType: 'Client',
+          entityId: client.id,
+          metadata: {
+            referenceCode: refCode,
+            subdomain: params.input.subdomain,
+            edition: edition.code,
+            environment,
+          },
         },
-      },
+      });
+
+      return client;
     });
 
     const { encryptedDbUri: _redacted, ...safeClient } = created;
@@ -489,7 +518,16 @@ export class ControlPlaneService {
     const updated = await this.db.client.update({
       where: { id: current.id },
       data: {
-        ...params.input,
+        ...(params.input.onboardingStep !== undefined ? { onboardingStep: params.input.onboardingStep } : {}),
+        ...(params.input.status !== undefined ? { status: params.input.status } : {}),
+        ...(params.input.branchLimit !== undefined ? { branchLimit: params.input.branchLimit } : {}),
+        ...(params.input.terminalLimit !== undefined ? { terminalLimit: params.input.terminalLimit } : {}),
+        ...(params.input.userLimit !== undefined ? { userLimit: params.input.userLimit } : {}),
+        ...(params.input.softwareVersion !== undefined ? { softwareVersion: params.input.softwareVersion } : {}),
+        ...(params.input.hardwareNotes !== undefined ? { hardwareNotes: params.input.hardwareNotes } : {}),
+        ...(params.input.onboardingDraftJson !== undefined
+          ? { onboardingDraftJson: params.input.onboardingDraftJson as never }
+          : {}),
         ...(params.input.status === 'ACTIVE' && !current.installedAt
           ? { installedAt: new Date() }
           : {}),
@@ -501,30 +539,15 @@ export class ControlPlaneService {
         action: 'CLIENT.UPDATED',
         entityType: 'Client',
         entityId: current.id,
-        metadata: params.input,
+        metadata: params.input as never,
       },
     });
     const { encryptedDbUri: _redacted, ...safe } = updated;
     return serializeSafeJson(safe);
   }
 
-  async listLeads(filter: { search?: string; status?: string; assignedToId?: string } = {}) {
-    const contains = { contains: filter.search?.trim(), mode: 'insensitive' as const };
+  async listLeads() {
     const items = await this.db.lead.findMany({
-      where: {
-        ...(filter.status ? { status: filter.status } : {}),
-        ...(filter.assignedToId ? { assignedToId: filter.assignedToId } : {}),
-        ...(filter.search?.trim()
-          ? {
-            OR: [
-              { businessName: contains },
-              { contactName: contains },
-              { contactEmail: contains },
-              { contactPhone: contains },
-            ],
-          }
-          : {}),
-      },
       orderBy: { createdAt: 'desc' },
       take: 150,
     });
@@ -552,10 +575,7 @@ export class ControlPlaneService {
 
   async listSubscriptions() {
     const items = await this.db.subscription.findMany({
-      include: {
-        client: { select: { referenceCode: true, businessName: true, status: true } },
-        events: { orderBy: { createdAt: 'desc' }, take: 10 },
-      },
+      include: { client: { select: { referenceCode: true, businessName: true, status: true } } },
       orderBy: { renewalDate: 'asc' },
       take: 200,
     });
@@ -684,28 +704,9 @@ export class ControlPlaneService {
     adminUserId: string;
   }) {
     const result = await this.db.$transaction(async (tx) => {
-      // Serialise payments and credits per invoice so concurrent posts cannot overpay it
-      await tx.$queryRaw`SELECT id FROM nexora_invoices WHERE id = ${params.invoiceId} FOR UPDATE`;
       const inv = await tx.nexoraInvoice.findUnique({ where: { id: params.invoiceId } });
       if (!inv) {
         throw new NotFoundException({ code: 'INVOICE_NOT_FOUND', message: 'Nexora invoice not found' });
-      }
-      if (params.input.idempotencyKey) {
-        const existing = await tx.nexoraPayment.findUnique({
-          where: { idempotencyKey: params.input.idempotencyKey },
-        });
-        if (existing) {
-          if (
-            existing.invoiceId !== inv.id ||
-            existing.amountMinor !== BigInt(params.input.amountMinor)
-          ) {
-            throw new ConflictException({
-              code: 'IDEMPOTENCY_KEY_REUSED',
-              message: 'This request key was used for a different payment',
-            });
-          }
-          return { payment: existing, invoice: inv };
-        }
       }
       if (inv.status === 'VOIDED' || inv.status === 'PAID') {
         throw new BadRequestException({
@@ -714,8 +715,7 @@ export class ControlPlaneService {
         });
       }
       const nextPaid = inv.paidMinor + BigInt(params.input.amountMinor);
-      const payableMinor = inv.amountMinor - inv.creditedMinor;
-      if (nextPaid > payableMinor) {
+      if (nextPaid > inv.amountMinor) {
         throw new BadRequestException({
           code: 'OVERPAYMENT_REJECTED',
           message: 'Payment exceeds remaining outstanding invoice amount',
@@ -728,10 +728,9 @@ export class ControlPlaneService {
           method: params.input.method,
           referenceNo: params.input.referenceNo,
           recordedById: params.adminUserId,
-          idempotencyKey: params.input.idempotencyKey,
         },
       });
-      const nextStatus = nextPaid >= payableMinor ? 'PAID' : inv.status === 'OVERDUE' ? 'OVERDUE' : 'PARTIALLY_PAID';
+      const nextStatus = nextPaid >= inv.amountMinor ? 'PAID' : 'PARTIALLY_PAID';
       const updatedInvoice = await tx.nexoraInvoice.update({
         where: { id: inv.id },
         data: { paidMinor: nextPaid, status: nextStatus },
@@ -1143,10 +1142,36 @@ export class ControlPlaneService {
     return { mfaEnabled: true };
   }
 
-  async listAuditLogs(page: number, pageSize: number) {
+  private redactMetadata(value: unknown): unknown {
+    if (!value || typeof value !== 'object') return value;
+    if (Array.isArray(value)) return value.map((v) => this.redactMetadata(v));
+    const sensitive = /(password|secret|token|passcode|encryptedDbUri|totp|pan|cvv)/i;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = sensitive.test(k) ? '[REDACTED]' : this.redactMetadata(v);
+    }
+    return out;
+  }
+
+  async listAuditLogs(page: number, pageSize: number, search?: string, entityType?: string) {
+    const q = search?.trim();
+    const where = {
+      ...(entityType?.trim() ? { entityType: entityType.trim() } : {}),
+      ...(q
+        ? {
+            OR: [
+              { action: { contains: q, mode: 'insensitive' as const } },
+              { entityType: { contains: q, mode: 'insensitive' as const } },
+              { entityId: { contains: q, mode: 'insensitive' as const } },
+              { adminUser: { email: { contains: q, mode: 'insensitive' as const } } },
+            ],
+          }
+        : {}),
+    };
     const [total, items] = await Promise.all([
-      this.db.adminAuditLog.count(),
+      this.db.adminAuditLog.count({ where }),
       this.db.adminAuditLog.findMany({
+        where,
         skip: (page - 1) * pageSize,
         take: pageSize,
         include: { adminUser: { select: { email: true, fullName: true } } },
@@ -1154,12 +1179,456 @@ export class ControlPlaneService {
       }),
     ]);
     return serializeSafeJson({
-      items,
+      items: items.map((item) => ({
+        ...item,
+        metadata: this.redactMetadata(item.metadata),
+      })),
       total,
       page,
       pageSize,
       totalPages: Math.max(1, Math.ceil(total / pageSize)),
     });
+  }
+
+  // --- HIRUNA SA-02, SA-04, SA-05, SA-06, SA-07, SA-08 ---
+
+  async transitionClientLifecycle(params: {
+    clientId: string;
+    input: ClientLifecycleTransitionInput;
+    adminUserId: string;
+  }) {
+    const client = await this.db.client.findUnique({
+      where: { id: params.clientId },
+      include: { productEdition: true },
+    });
+    if (!client) {
+      throw new NotFoundException({ code: 'CLIENT_NOT_FOUND', message: 'Client not found' });
+    }
+    const { targetStatus, reason } = params.input;
+    const allowedMap: Record<string, string[]> = {
+      PROSPECT: ['DEVELOPMENT', 'CANCELLED'],
+      TRIAL: ['DEVELOPMENT', 'TESTING', 'CANCELLED'],
+      DEVELOPMENT: ['TESTING', 'ACTIVE', 'SUSPENDED', 'CANCELLED'],
+      TESTING: ['DEVELOPMENT', 'ACTIVE', 'SUSPENDED', 'CANCELLED'],
+      ACTIVE: ['SUSPENDED', 'CANCELLED'],
+      RENEWAL_DUE: ['ACTIVE', 'SUSPENDED', 'CANCELLED'],
+      GRACE_PERIOD: ['ACTIVE', 'SUSPENDED', 'CANCELLED'],
+      SUSPENDED: ['ACTIVE', 'CANCELLED'],
+      CANCELLED: [],
+    };
+    const allowed = allowedMap[client.status] ?? [];
+    if (!allowed.includes(targetStatus)) {
+      throw new BadRequestException({
+        code: 'INVALID_LIFECYCLE_TRANSITION',
+        message: `Transition from ${client.status} to ${targetStatus} is not permitted.`,
+      });
+    }
+    if (targetStatus === 'ACTIVE') {
+      if (client.productEdition.requiresHealthcareBoundary || client.environment === 'HEALTHCARE') {
+        throw new BadRequestException({
+          code: 'HEALTHCARE_ACTIVATION_BLOCKED',
+          message:
+            'Healthcare tenants cannot be activated until SLMC, NMRA, and PDPA sign-off gates are completed.',
+        });
+      }
+      if (client.onboardingStep < 10 && client.status !== 'SUSPENDED') {
+        throw new BadRequestException({
+          code: 'ONBOARDING_INCOMPLETE',
+          message: `Complete assisted onboarding through at least Step 10 before activating (currently Step ${client.onboardingStep}/13).`,
+        });
+      }
+    }
+
+    const updated = await this.db.client.update({
+      where: { id: client.id },
+      data: {
+        status: targetStatus,
+        ...(targetStatus === 'ACTIVE' && !client.installedAt ? { installedAt: new Date() } : {}),
+        ...(targetStatus === 'CANCELLED' ? { archivedAt: new Date() } : {}),
+      },
+    });
+    await this.db.adminAuditLog.create({
+      data: {
+        adminUserId: params.adminUserId,
+        action: 'CLIENT.LIFECYCLE_TRANSITIONED',
+        entityType: 'Client',
+        entityId: client.id,
+        metadata: { from: client.status, to: targetStatus, reason, dataPreserved: true },
+      },
+    });
+    const { encryptedDbUri: _redacted, ...safe } = updated;
+    return serializeSafeJson(safe);
+  }
+
+  getModuleRegistry() {
+    return {
+      modules: Object.values(MODULE_REGISTRY),
+      editions: Object.values(PRODUCT_REGISTRY)
+        .sort((a, b) => a.order - b.order)
+        .map((e) => ({
+          code: e.code,
+          name: e.name,
+          readinessStatus: e.readinessStatus,
+          demoPublished: e.demoPublished,
+          requiresHealthcareBoundary: e.requiresHealthcareBoundary,
+          defaultModules: e.defaultModules,
+        })),
+    };
+  }
+
+  validateModules(input: ValidateModuleCombinationInput) {
+    return validateModuleCombination({
+      editionCode: input.editionCode,
+      environment: input.environment,
+      modules: input.modules,
+    });
+  }
+
+  async getClientConfiguration(clientId: string) {
+    const client = await this.db.client.findUnique({
+      where: { id: clientId },
+      include: {
+        productEdition: true,
+        configRevisions: { orderBy: { revision: 'desc' }, take: 25 },
+      },
+    });
+    if (!client) {
+      throw new NotFoundException({ code: 'CLIENT_NOT_FOUND', message: 'Client not found' });
+    }
+    const latestRev = client.configRevisions[0];
+    const effective = resolveEffectiveConfig({
+      editionCode: client.productEdition.code as ProductEditionCode,
+      environment: client.environment,
+      revision: client.activeConfigRevision,
+      planLimits: {
+        branchLimit: client.branchLimit,
+        terminalLimit: client.terminalLimit,
+        userLimit: client.userLimit,
+      },
+      tenantEnabledModules: client.enabledModules as FeatureModuleCode[],
+      tenantSettings: { businessName: client.businessName },
+      customFields: Array.isArray(latestRev?.customFieldsJson)
+        ? (latestRev.customFieldsJson as never)
+        : [],
+      userPermissions: DEFAULT_ROLE_PERMISSIONS[ROLE_CODES.BUSINESS_OWNER],
+    });
+    const { encryptedDbUri: _redacted, ...safeClient } = client;
+    return serializeSafeJson({
+      client: safeClient,
+      effectiveConfig: effective,
+      revisions: client.configRevisions,
+    });
+  }
+
+  async previewClientConfiguration(clientId: string, input: PublishClientConfigRevisionInput) {
+    const client = await this.db.client.findUnique({
+      where: { id: clientId },
+      include: { productEdition: true },
+    });
+    if (!client) {
+      throw new NotFoundException({ code: 'CLIENT_NOT_FOUND', message: 'Client not found' });
+    }
+    const validation = validateModuleCombination({
+      editionCode: client.productEdition.code as ProductEditionCode,
+      environment: client.environment,
+      modules: input.enabledModules,
+    });
+    const preview = resolveEffectiveConfig({
+      editionCode: client.productEdition.code as ProductEditionCode,
+      environment: client.environment,
+      revision: client.activeConfigRevision + 1,
+      planLimits: {
+        branchLimit: input.branchLimit,
+        terminalLimit: input.terminalLimit,
+        userLimit: input.userLimit,
+      },
+      tenantEnabledModules: input.enabledModules as FeatureModuleCode[],
+      tenantSettings: { businessName: client.businessName },
+      customFields: input.customFieldsJson,
+      userPermissions: DEFAULT_ROLE_PERMISSIONS[ROLE_CODES.BUSINESS_OWNER],
+    });
+    return { validation, preview };
+  }
+
+  async publishClientConfigRevision(params: {
+    clientId: string;
+    input: PublishClientConfigRevisionInput;
+    adminUserId: string;
+  }) {
+    const client = await this.db.client.findUnique({
+      where: { id: params.clientId },
+      include: { productEdition: true },
+    });
+    if (!client) {
+      throw new NotFoundException({ code: 'CLIENT_NOT_FOUND', message: 'Client not found' });
+    }
+    const validation = validateModuleCombination({
+      editionCode: client.productEdition.code as ProductEditionCode,
+      environment: client.environment,
+      modules: params.input.enabledModules,
+    });
+    if (!validation.valid) {
+      throw new BadRequestException({
+        code: 'INVALID_MODULE_COMBINATION',
+        message: validation.errors.join(' '),
+      });
+    }
+
+    const nextRevision = client.activeConfigRevision + 1;
+    const result = await this.db.$transaction(async (tx) => {
+      const rev = await tx.clientConfigRevision.create({
+        data: {
+          clientId: client.id,
+          revision: nextRevision,
+          enabledModules: params.input.enabledModules,
+          branchLimit: params.input.branchLimit,
+          terminalLimit: params.input.terminalLimit,
+          userLimit: params.input.userLimit,
+          brandingJson: params.input.brandingJson as never,
+          branchDefaultsJson: params.input.branchDefaultsJson as never,
+          customFieldsJson: params.input.customFieldsJson as never,
+          changeSummary: params.input.changeSummary,
+          status: 'PUBLISHED',
+          createdById: params.adminUserId,
+        },
+      });
+      await tx.client.update({
+        where: { id: client.id },
+        data: {
+          enabledModules: params.input.enabledModules,
+          branchLimit: params.input.branchLimit,
+          terminalLimit: params.input.terminalLimit,
+          userLimit: params.input.userLimit,
+          activeConfigRevision: nextRevision,
+        },
+      });
+      await tx.adminAuditLog.create({
+        data: {
+          adminUserId: params.adminUserId,
+          action: 'CLIENT.CONFIG_REVISION_PUBLISHED',
+          entityType: 'ClientConfigRevision',
+          entityId: rev.id,
+          metadata: {
+            clientId: client.id,
+            revision: nextRevision,
+            moduleCount: params.input.enabledModules.length,
+            changeSummary: params.input.changeSummary,
+          },
+        },
+      });
+      return rev;
+    });
+    return serializeSafeJson(result);
+  }
+
+  async rollbackClientConfigRevision(params: {
+    clientId: string;
+    targetRevision: number;
+    adminUserId: string;
+  }) {
+    const client = await this.db.client.findUnique({
+      where: { id: params.clientId },
+      include: { productEdition: true },
+    });
+    if (!client) {
+      throw new NotFoundException({ code: 'CLIENT_NOT_FOUND', message: 'Client not found' });
+    }
+    const target = await this.db.clientConfigRevision.findUnique({
+      where: { clientId_revision: { clientId: client.id, revision: params.targetRevision } },
+    });
+    if (!target) {
+      throw new NotFoundException({
+        code: 'CONFIG_REVISION_NOT_FOUND',
+        message: `Configuration revision v${params.targetRevision} not found.`,
+      });
+    }
+    const nextRevision = client.activeConfigRevision + 1;
+    const restored = await this.db.$transaction(async (tx) => {
+      await tx.clientConfigRevision.updateMany({
+        where: { clientId: client.id, revision: { gt: params.targetRevision }, status: 'PUBLISHED' },
+        data: { status: 'ROLLED_BACK' },
+      });
+      const rev = await tx.clientConfigRevision.create({
+        data: {
+          clientId: client.id,
+          revision: nextRevision,
+          enabledModules: target.enabledModules,
+          branchLimit: target.branchLimit,
+          terminalLimit: target.terminalLimit,
+          userLimit: target.userLimit,
+          brandingJson: target.brandingJson as never,
+          branchDefaultsJson: target.branchDefaultsJson as never,
+          customFieldsJson: target.customFieldsJson as never,
+          changeSummary: `Safe rollback to revision v${params.targetRevision}`,
+          status: 'PUBLISHED',
+          createdById: params.adminUserId,
+        },
+      });
+      await tx.client.update({
+        where: { id: client.id },
+        data: {
+          enabledModules: target.enabledModules,
+          branchLimit: target.branchLimit,
+          terminalLimit: target.terminalLimit,
+          userLimit: target.userLimit,
+          activeConfigRevision: nextRevision,
+        },
+      });
+      await tx.adminAuditLog.create({
+        data: {
+          adminUserId: params.adminUserId,
+          action: 'CLIENT.CONFIG_REVISION_ROLLED_BACK',
+          entityType: 'ClientConfigRevision',
+          entityId: rev.id,
+          metadata: {
+            clientId: client.id,
+            rolledBackTo: params.targetRevision,
+            newRevision: nextRevision,
+          },
+        },
+      });
+      return rev;
+    });
+    return serializeSafeJson(restored);
+  }
+
+  async getReadinessGateSummary() {
+    const [editions, verifiedBackups, healthyServers, totalServers] = await Promise.all([
+      this.db.productEdition.findMany({ orderBy: { displayOrder: 'asc' } }),
+      this.db.backupJob.count({ where: { status: 'VERIFIED', restoreVerifiedAt: { not: null } } }),
+      this.db.serverNode.count({ where: { isHealthy: true } }),
+      this.db.serverNode.count(),
+    ]);
+    return serializeSafeJson({
+      infrastructureGate: {
+        healthyServers,
+        totalServers,
+        restoreDrillsVerified: verifiedBackups,
+      },
+      editions: editions.map((e) => ({
+        id: e.id,
+        code: e.code,
+        name: e.name,
+        readinessStatus: e.readinessStatus,
+        demoPublished: e.demoPublished,
+        requiresHealthcareBoundary: e.requiresHealthcareBoundary,
+        eligibleForPublicDemo:
+          !e.requiresHealthcareBoundary && e.readinessStatus === 'AVAILABLE',
+        blockReasons: [
+          ...(e.requiresHealthcareBoundary
+            ? ['BLOCKED: Requires SLMC, NMRA & PDPA clinical/regulatory sign-off']
+            : []),
+          ...(e.readinessStatus !== 'AVAILABLE'
+            ? [`Readiness is ${e.readinessStatus} (requires AVAILABLE after staging k6, hardware & restore gates)`]
+            : []),
+        ],
+      })),
+    });
+  }
+
+  async listAdminSessions() {
+    const sessions = await this.db.adminSession.findMany({
+      where: { revokedAt: null, expiresAt: { gt: new Date() } },
+      include: { adminUser: { select: { id: true, email: true, fullName: true, role: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+    return serializeSafeJson(
+      sessions.map(({ tokenHash: _redacted, ...safe }) => safe),
+    );
+  }
+
+  async revokeAdminSession(sessionId: string, actorAdminId: string) {
+    const session = await this.db.adminSession.findUnique({ where: { id: sessionId } });
+    if (!session) {
+      throw new NotFoundException({ code: 'SESSION_NOT_FOUND', message: 'Admin session not found' });
+    }
+    await this.db.$transaction([
+      this.db.adminSession.update({
+        where: { id: session.id },
+        data: { revokedAt: new Date() },
+      }),
+      this.db.adminAuditLog.create({
+        data: {
+          adminUserId: actorAdminId,
+          action: 'ADMIN_SESSION.REVOKED',
+          entityType: 'AdminSession',
+          entityId: session.id,
+          metadata: { targetAdminUserId: session.adminUserId },
+        },
+      }),
+    ]);
+    return { revoked: true, sessionId };
+  }
+
+  async listGovernanceRequests() {
+    const items = await this.db.tenantGovernanceRequest.findMany({
+      include: { client: { select: { referenceCode: true, businessName: true, status: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+    return serializeSafeJson(items);
+  }
+
+  async createGovernanceRequest(params: {
+    input: CreateGovernanceRequestInput;
+    adminUserId: string;
+  }) {
+    const client = await this.db.client.findUnique({ where: { id: params.input.clientId } });
+    if (!client) {
+      throw new NotFoundException({ code: 'CLIENT_NOT_FOUND', message: 'Client not found' });
+    }
+    const req = await this.db.tenantGovernanceRequest.create({
+      data: {
+        clientId: client.id,
+        requestType: params.input.requestType,
+        reason: params.input.reason,
+        retentionDays: params.input.retentionDays,
+        createdById: params.adminUserId,
+      },
+      include: { client: { select: { referenceCode: true, businessName: true } } },
+    });
+    await this.db.adminAuditLog.create({
+      data: {
+        adminUserId: params.adminUserId,
+        action: 'GOVERNANCE.REQUEST_CREATED',
+        entityType: 'TenantGovernanceRequest',
+        entityId: req.id,
+        metadata: { clientId: client.id, requestType: req.requestType },
+      },
+    });
+    return serializeSafeJson(req);
+  }
+
+  async approveGovernanceRequest(params: {
+    requestId: string;
+    decision: 'APPROVED' | 'REJECTED';
+    adminUserId: string;
+  }) {
+    const req = await this.db.tenantGovernanceRequest.findUnique({
+      where: { id: params.requestId },
+    });
+    if (!req) {
+      throw new NotFoundException({ code: 'GOVERNANCE_REQUEST_NOT_FOUND', message: 'Request not found' });
+    }
+    const updated = await this.db.tenantGovernanceRequest.update({
+      where: { id: req.id },
+      data: {
+        status: params.decision,
+        approvedById: params.adminUserId,
+        approvedAt: new Date(),
+      },
+    });
+    await this.db.adminAuditLog.create({
+      data: {
+        adminUserId: params.adminUserId,
+        action: `GOVERNANCE.REQUEST_${params.decision}`,
+        entityType: 'TenantGovernanceRequest',
+        entityId: req.id,
+        metadata: { clientId: req.clientId, requestType: req.requestType },
+      },
+    });
+    return serializeSafeJson(updated);
   }
 
   // --- STEP 5: Isolated Private Trial Lifecycle & Clean Trial-to-Paid Conversion ---
@@ -1289,27 +1758,18 @@ export class ControlPlaneService {
     input: ConvertTrialToClientInput;
     adminUserId: string;
   }) {
-    // One transaction: a retry or double click can never create a second client.
-    const client = await this.db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM demo_accounts WHERE id = ${params.demoId} FOR UPDATE`;
-      const demo = await tx.demoAccount.findUnique({
+    const demo = await this.db.demoAccount.findUnique({
       where: { id: params.demoId },
       include: { productEdition: true },
     });
-      if (demo?.status === 'CONVERTED' && demo.convertedClientId) {
-        const { encryptedDbUri: _redacted, ...existing } = await tx.client.findUniqueOrThrow({
-          where: { id: demo.convertedClientId },
-        });
-        return serializeSafeJson(existing);
-      }
-      if (!demo || demo.isInstantSandbox || demo.status !== 'ACTIVE' && demo.status !== 'EXPIRED') {
+    if (!demo || demo.isInstantSandbox || demo.status === 'CONVERTED') {
       throw new BadRequestException({
         code: 'TRIAL_NOT_CONVERTIBLE',
         message: 'Only non-converted private trial accounts can be converted to paid clients',
       });
     }
 
-      const converted = await this.createClientTx(tx, {
+    const client = (await this.createClient({
       adminUserId: params.adminUserId,
       input: {
         businessName: demo.businessName,
@@ -1325,28 +1785,28 @@ export class ControlPlaneService {
         setupFeeMinor: params.input.setupFeeMinor,
         annualFeeMinor: params.input.annualFeeMinor,
       },
-    });
+    })) as unknown as { id: string; referenceCode: string; databaseRef: string };
 
-      await tx.demoAccount.update({
+    await this.db.$transaction([
+      this.db.demoAccount.update({
         where: { id: demo.id },
-      data: { status: 'CONVERTED', convertedClientId: converted.id },
-    });
-      await tx.adminAuditLog.create({
+        data: { status: 'CONVERTED', convertedClientId: client.id },
+      }),
+      this.db.adminAuditLog.create({
         data: {
           adminUserId: params.adminUserId,
           action: 'DEMO.CONVERTED_TO_PRODUCTION_CLIENT',
           entityType: 'DemoAccount',
           entityId: demo.id,
           metadata: {
-            clientId: converted.id,
-            clientRef: converted.referenceCode,
-            cleanProductionDbRef: converted.databaseRef,
+            clientId: client.id,
+            clientRef: client.referenceCode,
+            cleanProductionDbRef: client.databaseRef,
             demoTransactionsCopied: false,
           },
         },
-      });
-      return converted;
-    });
+      }),
+    ]);
 
     return serializeSafeJson({
       convertedClient: client,

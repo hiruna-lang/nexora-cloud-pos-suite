@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { PERMISSIONS } from '@nexora/permissions';
 import type { AuthenticatedUser, TenantContext } from '@nexora/types';
@@ -9,6 +9,7 @@ import {
   createPrescriptionSchema,
   dispenseMedicineSchema,
   registerClinicPatientSchema,
+  updateMedicineBatchStatusSchema,
   upsertMedicineSpecSchema,
   type AmendClinicalEncounterInput,
   type CreateClinicAppointmentInput,
@@ -16,6 +17,7 @@ import {
   type CreatePrescriptionInput,
   type DispenseMedicineInput,
   type RegisterClinicPatientInput,
+  type UpdateMedicineBatchStatusInput,
   type UpsertMedicineSpecInput,
 } from '@nexora/validation';
 import {
@@ -88,6 +90,25 @@ export class HealthcareController {
     @Param('batchNumber') batchNumber: string,
   ) {
     return this.healthcareService.traceBatchRecall(req.tenantDb!, tenant, batchNumber);
+  }
+
+  @Patch('pharmacy/batches/:batchId/status')
+  @RequireModules('pharmacy.batches')
+  @RequirePermissions(PERMISSIONS.INVENTORY_ADJUST)
+  updateBatchStatus(
+    @Req() req: TenantScopedRequest,
+    @CurrentTenant() tenant: TenantContext,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('batchId') batchId: string,
+    @Body(new ZodValidationPipe(updateMedicineBatchStatusSchema)) body: UpdateMedicineBatchStatusInput,
+  ) {
+    return this.healthcareService.updateMedicineBatchStatus({
+      db: req.tenantDb!,
+      tenant,
+      batchId,
+      input: body,
+      actorUserId: user.id,
+    });
   }
 
   @Get('pharmacy/dispense/:dispenseId/label')

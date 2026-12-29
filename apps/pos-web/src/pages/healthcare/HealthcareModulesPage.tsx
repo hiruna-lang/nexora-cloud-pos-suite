@@ -4,13 +4,14 @@ import { formatSriLankaDate } from '@nexora/utilities';
 import {
   Alert,
   Badge,
+  Button,
   Card,
   CardContent,
   CardHeader,
   CardTitle,
   Input,
 } from '@nexora/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '../../context/SessionContext';
 import { apiFetch } from '../../lib/api';
 
@@ -27,8 +28,31 @@ function HealthcareRegulatoryBanner(): React.JSX.Element {
 
 export function PharmacyDispensingPage(): React.JSX.Element {
   const { session } = useSession();
+  const qc = useQueryClient();
   const currency = session?.tenant.currencyCode ?? 'LKR';
   const [search, setSearch] = React.useState('');
+  const [batchFeedback, setBatchFeedback] = React.useState<{
+    tone: 'success' | 'danger';
+    text: string;
+  } | null>(null);
+
+  const batchStatusMutation = useMutation({
+    mutationFn: (payload: { batchId: string; isQuarantined: boolean; isRecalled: boolean; reason: string }) =>
+      apiFetch(`/healthcare/pharmacy/batches/${payload.batchId}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          isQuarantined: payload.isQuarantined,
+          isRecalled: payload.isRecalled,
+          reason: payload.reason,
+        }),
+      }),
+    onSuccess: async () => {
+      setBatchFeedback({ tone: 'success', text: 'Medicine batch quarantine/recall status updated & audited.' });
+      await qc.invalidateQueries({ queryKey: ['pharmacy-medicines'] });
+    },
+    onError: (e) =>
+      setBatchFeedback({ tone: 'danger', text: e instanceof Error ? e.message : 'Batch update failed' }),
+  });
 
   const medicinesQuery = useQuery({
     queryKey: ['pharmacy-medicines', search],
@@ -94,6 +118,7 @@ export function PharmacyDispensingPage(): React.JSX.Element {
       </div>
 
       <HealthcareRegulatoryBanner />
+      {batchFeedback ? <Alert tone={batchFeedback.tone}>{batchFeedback.text}</Alert> : null}
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between gap-2">
@@ -146,10 +171,29 @@ export function PharmacyDispensingPage(): React.JSX.Element {
                         .flatMap((v) => v.batches)
                         .slice(0, 3)
                         .map((b) => (
-                          <div key={b.id} className="font-mono text-[11px]">
-                            {b.batchNumber} • Qty {Number(b.quantityOnHand)} • Exp{' '}
-                            {b.expiryDate ? formatSriLankaDate(b.expiryDate) : '—'}
-                            {b.isRecalled ? ' [RECALLED]' : b.isQuarantined ? ' [QUARANTINED]' : ''}
+                          <div key={b.id} className="flex flex-wrap items-center gap-2 font-mono text-[11px] py-0.5">
+                            <span>
+                              {b.batchNumber} • Qty {Number(b.quantityOnHand)} • Exp{' '}
+                              {b.expiryDate ? formatSriLankaDate(b.expiryDate) : '—'}
+                              {b.isRecalled ? ' [RECALLED]' : b.isQuarantined ? ' [QUARANTINED]' : ''}
+                            </span>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={batchStatusMutation.isPending}
+                              onClick={() =>
+                                batchStatusMutation.mutate({
+                                  batchId: b.id,
+                                  isQuarantined: !b.isQuarantined,
+                                  isRecalled: b.isRecalled,
+                                  reason: b.isQuarantined
+                                    ? 'Released from pharmacy quarantine hold'
+                                    : 'Placed on pharmacist quarantine hold',
+                                })
+                              }
+                            >
+                              {b.isQuarantined ? 'Release Hold' : 'Quarantine'}
+                            </Button>
                           </div>
                         ))
                     )}
@@ -302,6 +346,18 @@ export function ClinicWorkspacePage(): React.JSX.Element {
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>CLN-03 — Patient Portal, Referrals &amp; Lab Integration (Future Design Boundary)</CardTitle>
+          <Badge tone="danger">PRODUCTION BLOCKED</Badge>
+        </CardHeader>
+        <CardContent className="text-xs text-slate-600">
+          External patient access, electronic referrals, and laboratory integrations are intentionally
+          disabled. No real patient records, clinical exports, or public release are permitted until
+          SLMC, NMRA, and Sri Lanka PDPA sign-off is completed on dedicated healthcare infrastructure.
+        </CardContent>
+      </Card>
     </div>
   );
 }

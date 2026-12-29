@@ -65,6 +65,47 @@ export class CafeService {
     });
   }
 
+  /**
+   * CAF-02 — Privacy-safe public customer collection display:
+   * Strictly omits customer name/label and private order notes.
+   */
+  async getPublicCollectionDisplay(db: TenantPrismaClient, branchId?: string) {
+    return db.cafeOrderQueue.findMany({
+      where: {
+        branchId: branchId || undefined,
+        status: { in: ['PREPARING', 'READY'] },
+      },
+      select: {
+        id: true,
+        tokenNumber: true,
+        orderType: true,
+        status: true,
+        queuedAt: true,
+        readyAt: true,
+      },
+      orderBy: { queuedAt: 'asc' },
+      take: 60,
+    });
+  }
+
+  /** CAF-03 — Menu item sold-out availability list */
+  async listMenuAvailability(db: TenantPrismaClient) {
+    const items = await db.productVariant.findMany({
+      where: { isActive: true },
+      select: {
+        id: true,
+        sku: true,
+        name: true,
+        sellingPriceMinor: true,
+        isSoldOut: true,
+        isPackaging: true,
+      },
+      orderBy: { name: 'asc' },
+      take: 100,
+    });
+    return items.map((i) => ({ ...i, sellingPriceMinor: Number(i.sellingPriceMinor) }));
+  }
+
   async updateQueueStatus(params: {
     db: TenantPrismaClient;
     queueId: string;

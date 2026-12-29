@@ -56,8 +56,15 @@ const CustomersPage = React.lazy(() =>
 const ReportsPage = React.lazy(() =>
   import('./pages/BackofficePages').then((m) => ({ default: m.ReportsPage })),
 );
-const SettingsPage = React.lazy(() =>
-  import('./pages/BackofficePages').then((m) => ({ default: m.SettingsPage })),
+const SettingsAndGovernancePage = React.lazy(() =>
+  import('./pages/SettingsAndGovernancePages').then((m) => ({
+    default: m.SettingsAndGovernancePage,
+  })),
+);
+const OfflineSyncCentrePage = React.lazy(() =>
+  import('./pages/SettingsAndGovernancePages').then((m) => ({
+    default: m.OfflineSyncCentrePage,
+  })),
 );
 const PromotionsAndLoyaltyPage = React.lazy(() =>
   import('./pages/retail/RetailModulesPage').then((m) => ({ default: m.PromotionsAndLoyaltyPage })),
@@ -178,7 +185,8 @@ function AuthenticatedRoutes(): React.JSX.Element {
           <Route path="/reports" element={<ReportsPage />} />
           <Route path="/printing" element={<PrintingPage />} />
           <Route path="/users" element={<UsersAndAuditPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/offline-sync" element={<OfflineSyncCentrePage />} />
+          <Route path="/settings" element={<SettingsAndGovernancePage />} />
           <Route path="/restaurant/tables" element={<FloorPlanPage />} />
           <Route path="/restaurant/reservations" element={<ReservationsPage />} />
           <Route path="/restaurant/kds" element={<KdsPage />} />

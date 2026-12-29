@@ -26,6 +26,7 @@ interface ReservationRow {
   reservedFrom: string;
   reservedTo: string;
   status: 'CONFIRMED' | 'SEATED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
+  isWaitlisted?: boolean;
   notes?: string | null;
   table: { id: string; code: string; name: string; capacity: number };
 }
@@ -49,6 +50,7 @@ export function ReservationsPage(): React.JSX.Element {
   const [partySize, setPartySize] = React.useState(2);
   const [startTime, setStartTime] = React.useState('19:00');
   const [durationMinutes, setDurationMinutes] = React.useState(90);
+  const [allowWaitlist, setAllowWaitlist] = React.useState(false);
   const [notes, setNotes] = React.useState('');
   const [feedback, setFeedback] = React.useState<{ tone: 'success' | 'danger'; text: string } | null>(
     null,
@@ -75,6 +77,38 @@ export function ReservationsPage(): React.JSX.Element {
     enabled: Boolean(activeBranch?.id),
   });
 
+  const channelsQuery = useQuery({
+    queryKey: ['restaurant-channels', activeBranch?.id],
+    queryFn: () =>
+      apiFetch<
+        Array<{
+          id: string;
+          orderNumber: string;
+          orderType: string;
+          status: string;
+          fulfillmentStatus?: string | null;
+          deliveryAddress?: string | null;
+          openedAt: string;
+        }>
+      >(`/restaurant/orders/channels?branchId=${activeBranch?.id ?? ''}`),
+    enabled: Boolean(activeBranch?.id),
+  });
+
+  const fulfillmentMutation = useMutation({
+    mutationFn: (payload: {
+      orderId: string;
+      fulfillmentStatus: 'RECEIVED' | 'PACKING' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'PICKED_UP';
+    }) =>
+      apiFetch(`/restaurant/orders/${payload.orderId}/fulfillment`, {
+        method: 'PATCH',
+        body: JSON.stringify({ fulfillmentStatus: payload.fulfillmentStatus }),
+      }),
+    onSuccess: async () => {
+      setFeedback({ tone: 'success', text: 'Takeaway/delivery fulfillment state updated.' });
+      await qc.invalidateQueries({ queryKey: ['restaurant-channels'] });
+    },
+  });
+
   const createMutation = useMutation({
     mutationFn: () => {
       const from = new Date(`${selectedDate}T${startTime}:00.000Z`);
@@ -89,6 +123,7 @@ export function ReservationsPage(): React.JSX.Element {
           partySize,
           reservedFrom: from.toISOString(),
           reservedTo: to.toISOString(),
+          allowWaitlist,
           notes: notes.trim() || undefined,
         }),
       });
@@ -191,19 +226,22 @@ export function ReservationsPage(): React.JSX.Element {
                       {formatSriLankaDateTime(r.reservedTo)}
                     </td>
                     <td className="px-3 py-2">
-                      <Badge
-                        tone={
-                          r.status === 'CONFIRMED'
-                            ? 'info'
-                            : r.status === 'SEATED'
-                              ? 'success'
-                              : r.status === 'CANCELLED' || r.status === 'NO_SHOW'
-                                ? 'danger'
-                                : 'neutral'
-                        }
-                      >
-                        {r.status}
-                      </Badge>
+                      <div className="flex items-center gap-1">
+                        <Badge
+                          tone={
+                            r.status === 'CONFIRMED'
+                              ? 'info'
+                              : r.status === 'SEATED'
+                                ? 'success'
+                                : r.status === 'CANCELLED' || r.status === 'NO_SHOW'
+                                  ? 'danger'
+                                  : 'neutral'
+                          }
+                        >
+                          {r.status}
+                        </Badge>
+                        {r.isWaitlisted ? <Badge tone="warning">WAITLIST</Badge> : null}
+                      </div>
                     </td>
                     <td className="px-3 py-2 text-right space-x-1">
                       {r.status === 'CONFIRMED' ? (
@@ -233,6 +271,115 @@ export function ReservationsPage(): React.JSX.Element {
                           Complete
                         </Button>
                       ) : null}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </DataTable>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            REST-05 — Takeaway &amp; Delivery Channel Fulfillment ({(channelsQuery.data ?? []).length})
+          </CardTitle>
+          <span className="text-xs text-slate-500">
+            Track packing, dispatch, pickup, and delivery transitions with audit history
+          </span>
+        </CardHeader>
+        <CardContent className="p-0">
+          <DataTable className="border-0 rounded-none">
+            <thead className="bg-slate-50 border-b text-xs text-slate-600">
+              <tr>
+                <th className="px-3 py-2">Order #</th>
+                <th className="px-3 py-2">Channel</th>
+                <th className="px-3 py-2">Delivery Address</th>
+                <th className="px-3 py-2">Fulfillment</th>
+                <th className="px-3 py-2 text-right">Advance State</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y text-xs">
+              {(channelsQuery.data ?? []).length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-3 py-4 text-center text-slate-500">
+                    No active takeaway or delivery orders for this branch.
+                  </td>
+                </tr>
+              ) : (
+                (channelsQuery.data ?? []).map((ord) => (
+                  <tr key={ord.id}>
+                    <td className="px-3 py-2 font-mono font-medium">{ord.orderNumber}</td>
+                    <td className="px-3 py-2">
+                      <Badge tone={ord.orderType === 'DELIVERY' ? 'info' : 'neutral'}>
+                        {ord.orderType}
+                      </Badge>
+                    </td>
+                    <td className="px-3 py-2 text-slate-600">{ord.deliveryAddress ?? 'Counter Pickup'}</td>
+                    <td className="px-3 py-2">
+                      <Badge tone={ord.fulfillmentStatus === 'DELIVERED' || ord.fulfillmentStatus === 'PICKED_UP' ? 'success' : 'warning'}>
+                        {ord.fulfillmentStatus ?? 'RECEIVED'}
+                      </Badge>
+                    </td>
+                    <td className="px-3 py-2 text-right space-x-1">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={fulfillmentMutation.isPending}
+                        onClick={() =>
+                          fulfillmentMutation.mutate({
+                            orderId: ord.id,
+                            fulfillmentStatus: 'PACKING',
+                          })
+                        }
+                      >
+                        Packing
+                      </Button>
+                      {ord.orderType === 'DELIVERY' ? (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={fulfillmentMutation.isPending}
+                            onClick={() =>
+                              fulfillmentMutation.mutate({
+                                orderId: ord.id,
+                                fulfillmentStatus: 'OUT_FOR_DELIVERY',
+                              })
+                            }
+                          >
+                            Dispatch
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={fulfillmentMutation.isPending}
+                            onClick={() =>
+                              fulfillmentMutation.mutate({
+                                orderId: ord.id,
+                                fulfillmentStatus: 'DELIVERED',
+                              })
+                            }
+                          >
+                            Delivered
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={fulfillmentMutation.isPending}
+                          onClick={() =>
+                            fulfillmentMutation.mutate({
+                              orderId: ord.id,
+                              fulfillmentStatus: 'PICKED_UP',
+                            })
+                          }
+                        >
+                          Picked Up
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -321,6 +468,14 @@ export function ReservationsPage(): React.JSX.Element {
             <Label>Special Requests / Notes</Label>
             <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
           </div>
+          <label className="sm:col-span-2 flex items-center gap-2 text-xs text-slate-700">
+            <input
+              type="checkbox"
+              checked={allowWaitlist}
+              onChange={(e) => setAllowWaitlist(e.target.checked)}
+            />
+            Add to Waitlist (REST-04) if selected table slot already has a confirmed booking
+          </label>
         </div>
       </Modal>
     </div>

@@ -9,6 +9,7 @@ import { multiplyMinorByQuantity } from '@nexora/money';
 import type { AuthenticatedUser, TenantContext } from '@nexora/types';
 import type {
   CompleteSalonAppointmentInput,
+  CreateRecurringSalonAppointmentInput,
   CreateSalonAppointmentInput,
   CreateSalonPackageInput,
   CreateSalonResourceInput,
@@ -550,5 +551,135 @@ export class SalonService {
         bookingsCount: resCounts.get(r.id) ?? 0,
       })),
     };
+  }
+
+  /** SAL-02 — List configured salon services with duration, commission bps & consumable rules */
+  async listSalonServices(db: TenantPrismaClient) {
+    const items = await db.salonServiceItem.findMany({ orderBy: { updatedAt: 'desc' }, take: 100 });
+    const varIds = items.map((i) => i.variantId);
+    const variants = varIds.length
+      ? await db.productVariant.findMany({ where: { id: { in: varIds } } })
+      : [];
+    const varMap = new Map(variants.map((v) => [v.id, v]));
+    return serializeSafeJson(
+      items.map((i) => ({
+        ...i,
+        variantName: varMap.get(i.variantId)?.name ?? i.variantId,
+        sku: varMap.get(i.variantId)?.sku ?? '',
+        basePriceMinor: Number(varMap.get(i.variantId)?.sellingPriceMinor ?? 0n),
+      })),
+    );
+  }
+
+  /** SAL-01 — Transactional recurring appointment booking series with per-slot lock verification */
+  async bookRecurringSeries(params: {
+    db: TenantPrismaClient;
+    input: CreateRecurringSalonAppointmentInput;
+    actorUserId: string;
+  }) {
+    const groupId = `REC-${Date.now().toString(36).toUpperCase()}`;
+    const firstMs = new Date(params.input.firstStartsAt).getTime();
+    const durationMs = params.input.durationMinutes * 60_000;
+    const intervalMs = params.input.intervalDays * 86_400_000;
+
+    return params.db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`salon_appt_${params.input.branchId}`}))`;
+
+      const created = [];
+      for (let i = 0; i < params.input.occurrences; i++) {
+        const startsAt = new Date(firstMs + i * intervalMs);
+        const endsAt = new Date(startsAt.getTime() + durationMs);
+
+        const overlapping = await tx.salonAppointment.findMany({
+          where: {
+            branchId: params.input.branchId,
+            status: { in: ['BOOKED', 'CHECKED_IN', 'IN_SERVICE'] },
+            startsAt: { lt: endsAt },
+            endsAt: { gt: startsAt },
+          },
+        });
+        for (const existing of overlapping) {
+          if (params.input.resourceId && existing.resourceId === params.input.resourceId) {
+            throw new ConflictException({
+              code: 'RESOURCE_DOUBLE_BOOKED',
+              message: `Occurrence ${i + 1} conflicts on selected resource (${existing.appointmentNumber}).`,
+            });
+          }
+          if (existing.staffUserIds.some((id) => params.input.staffUserIds.includes(id))) {
+            throw new ConflictException({
+              code: 'STAFF_DOUBLE_BOOKED',
+              message: `Occurrence ${i + 1} conflicts on assigned staff (${existing.appointmentNumber}).`,
+            });
+          }
+        }
+
+        const appt = await tx.salonAppointment.create({
+          data: {
+            appointmentNumber: `APT-${Date.now().toString(36).toUpperCase()}-${i + 1}`,
+            branchId: params.input.branchId,
+            customerId: params.input.customerId,
+            resourceId: params.input.resourceId,
+            staffUserIds: params.input.staffUserIds,
+            serviceVariantIds: params.input.serviceVariantIds,
+            startsAt,
+            endsAt,
+            recurrenceGroupId: groupId,
+            recurrenceRule: `EVERY_${params.input.intervalDays}_DAYS_X_${params.input.occurrences}`,
+            status: 'BOOKED',
+            depositMinor: i === 0 ? BigInt(params.input.depositMinor) : 0n,
+            notes: params.input.notes,
+            createdById: params.actorUserId,
+          },
+        });
+        created.push(appt);
+      }
+      return serializeSafeJson({ recurrenceGroupId: groupId, appointments: created });
+    });
+  }
+
+  /** SAL-03 — Staff commission & tips statement */
+  async getStaffCommissionsStatement(db: TenantPrismaClient) {
+    const [commissions, users] = await Promise.all([
+      db.salesCommission.findMany({ orderBy: { createdAt: 'desc' }, take: 200 }),
+      db.user.findMany({ select: { id: true, fullName: true, email: true } }),
+    ]);
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const totalsByStaff = new Map<
+      string,
+      { staffUserId: string; staffName: string; earnedMinor: bigint; reversedMinor: bigint }
+    >();
+    for (const c of commissions) {
+      const entry = totalsByStaff.get(c.staffUserId) ?? {
+        staffUserId: c.staffUserId,
+        staffName: userMap.get(c.staffUserId)?.fullName ?? c.staffUserId,
+        earnedMinor: 0n,
+        reversedMinor: 0n,
+      };
+      if (c.commissionMinor >= 0n) entry.earnedMinor += c.commissionMinor;
+      else entry.reversedMinor += -c.commissionMinor;
+      totalsByStaff.set(c.staffUserId, entry);
+    }
+    return serializeSafeJson(
+      Array.from(totalsByStaff.values()).map((s) => ({
+        staffUserId: s.staffUserId,
+        staffName: s.staffName,
+        earnedMinor: Number(s.earnedMinor),
+        reversedMinor: Number(s.reversedMinor),
+        netCommissionMinor: Number(s.earnedMinor - s.reversedMinor),
+      })),
+    );
+  }
+
+  /** SAL-04 — Client appointment & package history */
+  async getClientVisitHistory(db: TenantPrismaClient, customerId: string) {
+    const [appointments, packages] = await Promise.all([
+      db.salonAppointment.findMany({
+        where: { customerId },
+        orderBy: { startsAt: 'desc' },
+        take: 50,
+      }),
+      db.salonPackage.findMany({ where: { customerId }, orderBy: { createdAt: 'desc' } }),
+    ]);
+    return serializeSafeJson({ customerId, appointments, packages });
   }
 }

@@ -12,6 +12,7 @@ import {
   QUANTITY_SCALE,
 } from '@nexora/money';
 import type {
+  BakeryPlanRequestInput,
   CreateCustomCakeOrderInput,
   ExecuteProductionBatchInput,
   UpdateCustomCakeOrderInput,
@@ -336,5 +337,108 @@ export class BakeryService {
       cakePaidMinor: Number(cakeDepositsMinor),
       cakeOutstandingMinor: Number(cakeOutstandingMinor),
     };
+  }
+
+  /**
+   * BAK-01 — Production Planner: scales BOM recipes against daily targets and checks
+   * live warehouse ingredient availability WITHOUT deducting stock.
+   */
+  async planProductionRequirements(db: TenantPrismaClient, input: BakeryPlanRequestInput) {
+    const variantIds = input.targets.map((t) => t.finishedVariantId);
+    const recipes = await db.recipe.findMany({
+      where: { variantId: { in: variantIds } },
+      include: {
+        variant: true,
+        ingredients: { include: { ingredientVariant: true } },
+      },
+    });
+    const recipeMap = new Map(recipes.map((r) => [r.variantId, r]));
+
+    const requiredByIng = new Map<
+      string,
+      { variantId: string; name: string; sku: string; requiredScaled: bigint }
+    >();
+
+    for (const target of input.targets) {
+      const rec = recipeMap.get(target.finishedVariantId);
+      if (!rec) continue;
+      const plannedScaled = parseQuantityScaled(target.plannedQtyDecimal);
+      const yieldScaled = parseQuantityScaled(rec.yieldQty.toString()) || QUANTITY_SCALE;
+      for (const ing of rec.ingredients) {
+        const perYield = parseQuantityScaled(ing.quantityPerYield.toString());
+        const needed = (plannedScaled * perYield) / yieldScaled;
+        const curr = requiredByIng.get(ing.ingredientVariantId) ?? {
+          variantId: ing.ingredientVariantId,
+          name: ing.ingredientVariant.name,
+          sku: ing.ingredientVariant.sku,
+          requiredScaled: 0n,
+        };
+        curr.requiredScaled += needed;
+        requiredByIng.set(ing.ingredientVariantId, curr);
+      }
+    }
+
+    const ingIds = Array.from(requiredByIng.keys());
+    const balances = ingIds.length
+      ? await db.inventoryBalance.findMany({
+          where: { warehouseId: input.warehouseId, variantId: { in: ingIds } },
+        })
+      : [];
+    const balMap = new Map(balances.map((b) => [b.variantId, parseQuantityScaled(b.quantityOnHand.toString())]));
+
+    const requirements = Array.from(requiredByIng.values()).map((r) => {
+      const avail = balMap.get(r.variantId) ?? 0n;
+      const shortage = r.requiredScaled > avail ? r.requiredScaled - avail : 0n;
+      return {
+        ingredientVariantId: r.variantId,
+        sku: r.sku,
+        name: r.name,
+        requiredQty: Number(r.requiredScaled) / 10000,
+        availableQty: Number(avail) / 10000,
+        shortageQty: Number(shortage) / 10000,
+        feasible: shortage === 0n,
+      };
+    });
+
+    return {
+      warehouseId: input.warehouseId,
+      allIngredientsAvailable: requirements.every((r) => r.feasible),
+      requirements,
+    };
+  }
+
+  /** BAK-04 — Outlet / Leftover & Near-Expiry Bakery Batch Stock */
+  async listLeftoverAndExpiringStock(db: TenantPrismaClient, warehouseId?: string) {
+    const prodBatches = await db.productionBatch.findMany({
+      where: { warehouseId: warehouseId || undefined },
+      select: { batchNumber: true },
+      take: 200,
+      orderBy: { createdAt: 'desc' },
+    });
+    const batchNums = prodBatches.map((b) => b.batchNumber);
+    if (batchNums.length === 0) return [];
+    const invBatches = await db.inventoryBatch.findMany({
+      where: {
+        warehouseId: warehouseId || undefined,
+        batchNumber: { in: batchNums },
+      },
+      include: { variant: true },
+      orderBy: { expiryDate: 'asc' },
+    });
+    const now = Date.now();
+    return serializeSafeJson(
+      invBatches.map((b) => ({
+        id: b.id,
+        batchNumber: b.batchNumber,
+        variantId: b.variantId,
+        variantName: b.variant.name,
+        sku: b.variant.sku,
+        quantityOnHand: Number(b.quantityOnHand.toString()),
+        mfgDate: b.mfgDate,
+        expiryDate: b.expiryDate,
+        isExpired: b.expiryDate ? b.expiryDate.getTime() <= now : false,
+        hoursToExpiry: b.expiryDate ? Math.round((b.expiryDate.getTime() - now) / 3_600_000) : null,
+      })),
+    );
   }
 }

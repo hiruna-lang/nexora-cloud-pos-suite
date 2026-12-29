@@ -40,9 +40,10 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     await expect(page.getByText('Restaurant Floor Plan & Tables')).toBeVisible();
     await expect(page.getByText('Main Dining Hall')).toBeVisible();
 
-    // 2. Reservations Calendar
+    // 2. Reservations Calendar & REST-05 Takeaway/Delivery Channel Fulfillment
     await page.getByRole('link', { name: 'Reservations' }).click();
     await expect(page.getByText('Table Reservations & Calendar')).toBeVisible();
+    await expect(page.getByText(/REST-05 — Takeaway & Delivery Channel Fulfillment/i)).toBeVisible();
 
     // 3. Kitchen Display System (KDS)
     await page.getByRole('link', { name: 'Kitchen Display (KDS)' }).click();
@@ -67,8 +68,21 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
 
     await page.getByRole('link', { name: 'Settings' }).click();
     await expect(
-      page.getByText('Restaurant Settings, Receipt Customisation & Branch Config'),
+      page.getByText('Workspace Settings, Entitlements, Business Rules & Custom Fields'),
     ).toBeVisible();
+    await page.getByRole('button', { name: 'POS-04 Modules & Config' }).click();
+    await expect(
+      page.getByText(/POS-04 — Purchased Modules & Resolved Effective Configuration/i),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'POS-05 Rules & Approvals' }).click();
+    await expect(page.getByText(/POS-05 — Versioned Business Rules/i)).toBeVisible();
+
+    // 6b. Offline Sync Centre (POS-08 — Restricted Emergency Cash-Only IndexedDB Outbox)
+    await page.getByRole('link', { name: 'Offline Sync' }).click();
+    await expect(
+      page.getByText('POS-08 — Restricted Emergency Offline Cash Sync Centre'),
+    ).toBeVisible();
+    await expect(page.getByText(/CASH ONLY/i)).toBeVisible();
 
     // 7. POS Terminal loads catalogue from PostgreSQL
     await page.getByRole('link', { name: 'POS Terminal' }).click();
@@ -96,6 +110,9 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     });
     await page.getByRole('button', { name: 'POS Products (15)' }).click();
     await expect(page.getByText('POS Product Editions Registry (Live Database)')).toBeVisible();
+    await expect(
+      page.getByText('SA-04 — Module Compatibility & Hybrid Dependency Validator'),
+    ).toBeVisible();
 
     await page.getByRole('button', { name: 'Leads & Private Trials' }).click();
     await expect(page.getByText('Leads, Private Trials & Demo Cleanup')).toBeVisible();
@@ -119,6 +136,10 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     await page.getByRole('button', { name: 'Admins, MFA & Audit' }).click();
     await expect(
       page.getByText('Nexora Staff Administrators, TOTP MFA & Activity Logs'),
+    ).toBeVisible();
+    await expect(page.getByText('SA-07 — Active Staff Sessions & Revocation')).toBeVisible();
+    await expect(
+      page.getByText('SA-08 — Tenant Export, Retention & Offboarding Governance'),
     ).toBeVisible();
   });
 
@@ -301,6 +322,8 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     });
     await page.getByRole('link', { name: 'Production Batches & Yield' }).click();
     await expect(page.getByText('Bakery Production Batches, Yield & Shelf Life')).toBeVisible();
+    await expect(page.getByText(/BAK-01 — BOM Production Planner/i)).toBeVisible();
+    await expect(page.getByText(/BAK-04 — Outlet \/ Leftover/i)).toBeVisible();
 
     await page.getByRole('link', { name: 'Custom Cake Orders' }).click();
     await expect(page.getByText('Custom Cake Orders & Production Calendar')).toBeVisible();
@@ -319,6 +342,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     });
     await page.getByRole('link', { name: 'Quick Counter & Order Queue' }).click();
     await expect(page.getByText('Café Quick Counter Ordering & Collection Display')).toBeVisible();
+    await expect(page.getByText(/CAF-03 — Instant Menu Sold-Out Controls/i)).toBeVisible();
   });
 
   test('Product 10 Salon & Spa POS: Appointments, Chair/Room Resources & Walk-In Queue', async ({
@@ -334,6 +358,8 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     });
     await page.getByRole('link', { name: 'Appointments, Resources & Queue' }).click();
     await expect(page.getByText('Salon Appointments, Chairs/Rooms & Service Billing')).toBeVisible();
+    await expect(page.getByText(/SAL-02 — Service Catalogue/i)).toBeVisible();
+    await expect(page.getByText(/SAL-03 — Staff Commission Statements/i)).toBeVisible();
   });
 
   test('Products 11 (Pharmacy) & 15 (Clinic) Dev Sandboxes: Regulatory Gate Banner & Privacy-Safe Queue', async ({
@@ -361,5 +387,10 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     await page.getByRole('link', { name: 'Clinic Patients, Queue & Rx [Dev]' }).click();
     await expect(page.getByText('Privacy-Safe Waiting Queue Display')).toBeVisible();
     await expect(page.getByText(/ISOLATED DEV\/DEMO SANDBOX — FICTIONAL DATA ONLY/i)).toBeVisible();
+    await expect(page.getByText(/CLN-03 — Patient Portal/i)).toBeVisible();
+
+    // Verify Offline Sync Centre hard-blocks Healthcare editions
+    await page.getByRole('link', { name: 'Offline Sync' }).click();
+    await expect(page.getByText('HEALTHCARE_OFFLINE_PROHIBITED')).toBeVisible();
   });
 });

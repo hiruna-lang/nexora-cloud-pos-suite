@@ -16,6 +16,7 @@ import type {
   CreatePrescriptionInput,
   DispenseMedicineInput,
   RegisterClinicPatientInput,
+  UpdateMedicineBatchStatusInput,
   UpsertMedicineSpecInput,
 } from '@nexora/validation';
 import { serializeSafeJson } from '../../../common/filters/global-exception.filter';
@@ -360,6 +361,43 @@ export class HealthcareService {
       }),
     ]);
     return { batchNumber, batches, dispensingRecords: records };
+  }
+
+  /** PHA-01 — Quarantine or recall a medicine batch (immediately excludes from FEFO dispensing) */
+  async updateMedicineBatchStatus(params: {
+    db: TenantPrismaClient;
+    tenant: TenantContext;
+    batchId: string;
+    input: UpdateMedicineBatchStatusInput;
+    actorUserId: string;
+  }) {
+    this.assertIsolatedHealthcareBoundary(params.tenant);
+    const existing = await params.db.inventoryBatch.findUnique({ where: { id: params.batchId } });
+    if (!existing) {
+      throw new NotFoundException({ code: 'BATCH_NOT_FOUND', message: 'Medicine batch not found' });
+    }
+    const updated = await params.db.inventoryBatch.update({
+      where: { id: existing.id },
+      data: {
+        ...(params.input.isQuarantined !== undefined ? { isQuarantined: params.input.isQuarantined } : {}),
+        ...(params.input.isRecalled !== undefined ? { isRecalled: params.input.isRecalled } : {}),
+      },
+    });
+    await params.db.auditEvent.create({
+      data: {
+        actorUserId: params.actorUserId,
+        action: 'PHARMACY.BATCH_STATUS_UPDATED',
+        entityType: 'InventoryBatch',
+        entityId: existing.id,
+        metadata: {
+          batchNumber: existing.batchNumber,
+          isQuarantined: updated.isQuarantined,
+          isRecalled: updated.isRecalled,
+          reason: params.input.reason,
+        },
+      },
+    });
+    return serializeSafeJson(updated);
   }
 
   async renderMedicationLabelHtml(
