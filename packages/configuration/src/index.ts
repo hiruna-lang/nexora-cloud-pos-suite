@@ -123,6 +123,15 @@ const CORE_NAV_ITEMS: ProductNavItem[] = [
     group: 'FINANCE',
   },
   {
+    id: 'finance',
+    label: 'Finance & Settlement',
+    path: '/finance',
+    icon: 'Wallet',
+    requiredModule: 'core.reports',
+    requiredPermissions: [PERMISSIONS.REPORTS_READ],
+    group: 'FINANCE',
+  },
+  {
     id: 'reports',
     label: 'Reports',
     path: '/reports',

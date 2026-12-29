@@ -169,8 +169,12 @@ export class ControlPlaneController {
 
   @Get('leads')
   @RequirePermissions(PERMISSIONS.CONTROL_CLIENTS_MANAGE)
-  leads() {
-    return this.service.listLeads();
+  leads(
+    @Query('search') search?: string,
+    @Query('status') status?: string,
+    @Query('assignedToId') assignedToId?: string,
+  ) {
+    return this.service.listLeads({ search, status, assignedToId });
   }
 
   @Patch('leads/:leadId')

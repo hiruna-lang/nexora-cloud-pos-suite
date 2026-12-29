@@ -32,7 +32,7 @@ describeLive('Products 08 (Bakery), 09 (Café), 10 (Salon), 11 (Pharmacy) & 15 (
   const idempotency = new IdempotencyService(crypto);
   const inventoryService = new InventoryService(idempotency);
   const salesService = new SalesService(idempotency, inventoryService);
-  const shiftsService = new ShiftsService();
+  const shiftsService = new ShiftsService(new CryptoService());
   const bakeryService = new BakeryService(idempotency, inventoryService);
   const cafeService = new CafeService();
   const salonService = new SalonService(idempotency, inventoryService);
@@ -46,7 +46,9 @@ describeLive('Products 08 (Bakery), 09 (Café), 10 (Salon), 11 (Pharmacy) & 15 (
     const branch = await db.branch.findFirstOrThrow({
       include: { warehouses: true, terminals: true },
     });
-    const userRow = await db.user.findFirstOrThrow({ where: { isActive: true } });
+    const userRow = await db.user.findFirstOrThrow({
+      where: { isActive: true, roles: { some: { role: { code: 'BRANCH_MANAGER' } } } },
+    });
     const uom = await db.unitOfMeasure.findFirstOrThrow();
 
     const tenant: TenantContext = {

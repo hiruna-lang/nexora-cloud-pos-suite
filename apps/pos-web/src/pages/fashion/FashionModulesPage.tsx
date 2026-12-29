@@ -17,6 +17,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '../../context/SessionContext';
 import { apiFetch, generateIdempotencyKey } from '../../lib/api';
+import { QuickForm } from '../../components/QuickForm';
 
 export function FashionMatrixPage(): React.JSX.Element {
   const { session, activeWarehouseId } = useSession();
@@ -214,7 +215,34 @@ export function FashionMatrixPage(): React.JSX.Element {
               <tbody className="divide-y text-xs">
                 {(analyticsQuery.data?.collections ?? []).map((c) => (
                   <tr key={c.id}>
-                    <td className="px-3 py-2 font-medium">{c.name} ({c.season})</td>
+                    <td className="px-3 py-2 font-medium">
+                      {c.name} ({c.season})
+                      <QuickForm
+                        label="Markdown"
+                        title={`Markdown — ${c.name}`}
+                        variant="ghost"
+                        method="PATCH"
+                        path={`/fashion/collections/${c.id}/markdown`}
+                        refreshKeys={['fashion-collections', 'fashion-sell-through', 'fashion-products']}
+                        fields={[
+                          { name: 'percent', label: 'Percent off (0 to 90)', required: true },
+                          {
+                            name: 'clearance',
+                            label: 'Clearance',
+                            required: true,
+                            initial: 'no',
+                            options: [
+                              { value: 'no', label: 'No' },
+                              { value: 'yes', label: 'Yes' },
+                            ],
+                          },
+                        ]}
+                        toBody={(v) => ({
+                          markdownBps: Math.round(Number(v['percent']) * 100),
+                          isClearance: v['clearance'] === 'yes',
+                        })}
+                      />
+                    </td>
                     <td className="px-3 py-2 text-right tabular-nums">{c.ageDays}d</td>
                     <td className="px-3 py-2 text-right tabular-nums">{c.soldUnits} / {c.remainingUnits}</td>
                     <td className="px-3 py-2 text-right font-semibold tabular-nums">{c.sellThroughPercent}%</td>

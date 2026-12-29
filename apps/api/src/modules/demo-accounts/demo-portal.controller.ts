@@ -10,6 +10,7 @@ import { CryptoService } from '../../common/crypto/crypto.service';
 import { Public } from '../../common/decorators/auth.decorators';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { ControlPrismaService } from '../../common/prisma/control-prisma.service';
+import { CommercialService } from '../tenants/commercial.service';
 
 @ApiTags('Public Demo Portal')
 @Controller('public/demo-portal')
@@ -17,7 +18,15 @@ export class DemoPortalController {
   constructor(
     private readonly controlDb: ControlPrismaService,
     private readonly crypto: CryptoService,
+    private readonly commercial: CommercialService,
   ) {}
+
+  /** Approved, versioned commercial prices. Empty until an AVAILABLE edition is published. */
+  @Public()
+  @Get('plans')
+  plans() {
+    return this.commercial.listPublicPlans();
+  }
 
   /**
    * Returns all 15 Nexora POS products merging live Control-Plane DB readiness & demoPublished
@@ -105,7 +114,21 @@ export class DemoPortalController {
   async requestTrial(
     @Body(new ZodValidationPipe(requestPrivateTrialSchema)) body: RequestPrivateTrialInput,
   ) {
-    const lead = await this.controlDb.lead.create({
+    const lead = await this.controlDb.$transaction(async (tx) => {
+      // A repeated submission within 24 hours returns the first request, with its consent record
+      const email = body.contactEmail.toLowerCase();
+      const lockKey = `lead:${email}:${body.productEditionCode}`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+      const existing = await tx.lead.findFirst({
+        where: {
+          contactEmail: { equals: email, mode: 'insensitive' },
+          productEditionCode: body.productEditionCode,
+          status: { in: ['NEW', 'CONTACTED'] },
+          createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+        },
+      });
+      if (existing) return existing;
+      return tx.lead.create({
       data: {
         businessName: body.businessName,
         contactName: body.contactName,
@@ -117,6 +140,7 @@ export class DemoPortalController {
         consentAcceptedAt: new Date(),
         notes: `Requested ${body.durationDays}-day isolated private trial`,
       },
+      });
     });
 
     return {

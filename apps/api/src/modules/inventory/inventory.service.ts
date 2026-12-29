@@ -257,8 +257,14 @@ export class InventoryService {
 
   // --- Branch-to-Branch / Warehouse Stock Transfers ---
 
-  async listTransfers(db: TenantPrismaClient) {
+  async listTransfers(db: TenantPrismaClient, branchIds: string[]) {
     const items = await db.stockTransfer.findMany({
+      where: {
+        OR: [
+          { fromWarehouse: { branchId: { in: branchIds } } },
+          { toWarehouse: { branchId: { in: branchIds } } },
+        ],
+      },
       include: {
         fromWarehouse: { select: { code: true, name: true } },
         toWarehouse: { select: { code: true, name: true } },
@@ -383,9 +389,12 @@ export class InventoryService {
 
   // --- Physical & Cycle Stock Counts with Manager Discrepancy Approval ---
 
-  async listStockCounts(db: TenantPrismaClient, warehouseId?: string) {
+  async listStockCounts(db: TenantPrismaClient, branchIds: string[], warehouseId?: string) {
     const items = await db.stockCount.findMany({
-      where: warehouseId ? { warehouseId } : undefined,
+      where: {
+        warehouse: { branchId: { in: branchIds } },
+        ...(warehouseId ? { warehouseId } : {}),
+      },
       include: {
         warehouse: { select: { code: true, name: true } },
         lines: true,

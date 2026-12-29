@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { PERMISSIONS } from '@nexora/permissions';
 import { formatCurrencyMinor, parseMajorToMinor } from '@nexora/money';
 import { formatSriLankaDateTime } from '@nexora/utilities';
 import {
@@ -49,6 +50,8 @@ interface ShiftReportSnapshot {
   };
   paymentsByMethod: Array<{ method: string; count: number; totalMinor: number }>;
 }
+
+const NO_APPROVAL = { reason: '', managerEmail: '', managerSecret: '' };
 
 export function ShiftsPage(): React.JSX.Element {
   const { session, activeBranch, activeTerminalId } = useSession();
@@ -111,16 +114,26 @@ export function ShiftsPage(): React.JSX.Element {
     onError: (e) => setFeedback({ tone: 'danger', text: e instanceof Error ? e.message : 'Failed' }),
   });
 
+  const [closing, setClosing] = React.useState(NO_APPROVAL);
+  const needsManager = !session?.user.permissions.includes(PERMISSIONS.SHIFT_APPROVE_VARIANCE);
   const closeMutation = useMutation({
     mutationFn: () => {
       if (!openShift) throw new Error('No open shift');
       return apiFetch(`/shifts/${openShift.id}/close`, {
         method: 'POST',
-        body: JSON.stringify({ actualCashMinor: parseMajorToMinor(closingCash) }),
+        body: JSON.stringify({
+          actualCashMinor: parseMajorToMinor(closingCash),
+          notes: closing.reason.trim() || undefined,
+          managerApproval:
+            closing.managerEmail && closing.managerSecret
+              ? { managerEmail: closing.managerEmail, passwordOrPin: closing.managerSecret }
+              : undefined,
+        }),
       });
     },
     onSuccess: async () => {
       setClosingCash('');
+      setClosing(NO_APPROVAL);
       setFeedback({ tone: 'success', text: 'Register shift closed — immutable Z-report recorded.' });
       await queryClient.invalidateQueries({ queryKey: ['shifts'] });
     },
@@ -141,7 +154,9 @@ export function ShiftsPage(): React.JSX.Element {
       <h1 className="text-base font-bold text-slate-900">Cash Register & Shift Reconciliation</h1>
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
-      {!openShift ? (
+      {shiftsQuery.isPending ? (
+        <p className="text-xs text-slate-500">Loading register shifts…</p>
+      ) : !openShift ? (
         <Card>
           <CardHeader>
             <CardTitle>Open Cash Register Shift</CardTitle>
@@ -277,6 +292,38 @@ export function ShiftsPage(): React.JSX.Element {
                   required
                 />
               </div>
+              <div className="w-60">
+                <Label htmlFor="closeReason">Reason if cash differs</Label>
+                <Input
+                  id="closeReason"
+                  value={closing.reason}
+                  onChange={(e) => setClosing((c) => ({ ...c, reason: e.target.value }))}
+                />
+              </div>
+              {needsManager ? (
+                <>
+                  <div className="w-60">
+                    <Label htmlFor="closeManager">Approving manager email</Label>
+                    <Input
+                      id="closeManager"
+                      type="email"
+                      autoComplete="off"
+                      value={closing.managerEmail}
+                      onChange={(e) => setClosing((c) => ({ ...c, managerEmail: e.target.value }))}
+                    />
+                  </div>
+                  <div className="w-44">
+                    <Label htmlFor="closeSecret">Manager password or PIN</Label>
+                    <Input
+                      id="closeSecret"
+                      type="password"
+                      autoComplete="new-password"
+                      value={closing.managerSecret}
+                      onChange={(e) => setClosing((c) => ({ ...c, managerSecret: e.target.value }))}
+                    />
+                  </div>
+                </>
+              ) : null}
               <Button type="submit" variant="danger" disabled={closeMutation.isPending}>
                 Close Shift & Lock Z-Report
               </Button>

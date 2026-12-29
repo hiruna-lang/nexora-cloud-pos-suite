@@ -81,6 +81,39 @@ enum SupportTicketStatus {
   CLOSED
 }
 
+enum OfferingKind {
+  PLAN
+  ADD_ON
+}
+
+enum BillingPeriod {
+  MONTHLY
+  ANNUAL
+}
+
+enum QuotationStatus {
+  DRAFT
+  APPROVED
+  ACCEPTED
+  REJECTED
+  SUPERSEDED
+}
+
+enum QuotationLineKind {
+  PLAN
+  ADD_ON
+  SETUP
+  HARDWARE
+  SERVICE
+}
+
+enum ContractStatus {
+  DRAFT
+  ACTIVE
+  SUPERSEDED
+  TERMINATED
+}
+
 enum SupportAccessLevel {
   READ_ONLY
   LIMITED_WRITE
@@ -106,6 +139,8 @@ model ProductEdition {
   clients      Client[]
   demoAccounts DemoAccount[]
   releases     SoftwareRelease[]
+  offerings    CommercialOffering[]
+  quotations   CommercialQuotation[]
 
   @@index([readinessStatus, demoPublished])
   @@map("product_editions")
@@ -149,6 +184,7 @@ model Client {
   backups              BackupJob[]
   supportTickets       SupportTicket[]
   supportAccessGrants  SupportAccessGrant[]
+  quotations           CommercialQuotation[]
 
   @@index([status, productEditionId])
   @@index([renewalDate])
@@ -168,8 +204,13 @@ model Lead {
   status             String   @default("NEW")
   notes              String?
   convertedClientId  String?
+  assignedToId       String?
+  followUpAt         DateTime?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
+
+  activities LeadActivity[]
+  quotations CommercialQuotation[]
 
   @@index([status, createdAt])
   @@map("leads")
@@ -191,8 +232,24 @@ model Subscription {
   renewalDate          DateTime
   gracePeriodDays      Int                @default(14)
   status               SubscriptionStatus @default(ACTIVE)
+  offeringId           String?
+  offering             CommercialOffering? @relation(fields: [offeringId], references: [id])
+  priceVersionId       String?
+  contractId           String?            @unique
+  contract             Contract?          @relation(fields: [contractId], references: [id])
+  billingPeriod        BillingPeriod      @default(ANNUAL)
+  recurringFeeMinor    BigInt?
+  entitledModules      String[]           @default([])
+  branchLimit          Int?
+  terminalLimit        Int?
+  userLimit            Int?
+  cancelledAt          DateTime?
+  cancelReason         String?
   createdAt            DateTime           @default(now())
   updatedAt            DateTime           @updatedAt
+
+  events   SubscriptionEvent[]
+  invoices NexoraInvoice[]
 
   @@index([clientId, status])
   @@index([renewalDate])
@@ -209,6 +266,12 @@ model Contract {
   effectiveFrom DateTime
   effectiveTo   DateTime?
   termsSummary  String?
+  version            Int            @default(1)
+  status             ContractStatus @default(ACTIVE)
+  previousContractId String?        @unique
+  quotationId        String?        @unique
+  quotation          CommercialQuotation? @relation(fields: [quotationId], references: [id])
+  subscription       Subscription?
   createdAt     DateTime @default(now())
 
   @@index([clientId])
@@ -223,6 +286,10 @@ model NexoraInvoice {
   description   String
   amountMinor   BigInt
   paidMinor     BigInt              @default(0)
+  creditedMinor BigInt              @default(0)
+  subscriptionId String?
+  subscription   Subscription?      @relation(fields: [subscriptionId], references: [id])
+  periodStart    DateTime?
   currencyCode  String              @default("LKR")
   dueDate       DateTime
   status        NexoraInvoiceStatus @default(ISSUED)
@@ -230,6 +297,9 @@ model NexoraInvoice {
   updatedAt     DateTime            @updatedAt
 
   payments NexoraPayment[]
+  credits  NexoraCreditNote[]
+
+  @@unique([subscriptionId, periodStart])
 
   @@index([clientId, status])
   @@map("nexora_invoices")
@@ -244,6 +314,7 @@ model NexoraPayment {
   referenceNo   String?
   receivedAt    DateTime      @default(now())
   recordedById  String
+  idempotencyKey String?      @unique
   createdAt     DateTime      @default(now())
 
   @@index([invoiceId])
@@ -447,4 +518,146 @@ model AdminAuditLog {
   @@index([createdAt])
   @@index([entityType, entityId])
   @@map("admin_audit_logs")
+}
+
+/// Sellable plan or add-on. Prices live only in immutable OfferingPriceVersion rows.
+model CommercialOffering {
+  id               String          @id @default(uuid())
+  code             String          @unique
+  kind             OfferingKind
+  name             String
+  description      String
+  productEditionId String?
+  productEdition   ProductEdition? @relation(fields: [productEditionId], references: [id])
+  includedModules  String[]
+  branchLimit      Int?
+  terminalLimit    Int?
+  userLimit        Int?
+  isPublic         Boolean         @default(false)
+  isActive         Boolean         @default(true)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  priceVersions  OfferingPriceVersion[]
+  subscriptions  Subscription[]
+  quotationLines CommercialQuotationLine[]
+
+  @@index([productEditionId, isActive])
+  @@map("commercial_offerings")
+}
+
+model OfferingPriceVersion {
+  id                String             @id @default(uuid())
+  offeringId        String
+  offering          CommercialOffering @relation(fields: [offeringId], references: [id])
+  version           Int
+  billingPeriod     BillingPeriod
+  setupFeeMinor     BigInt
+  recurringFeeMinor BigInt
+  currencyCode      String             @default("LKR")
+  effectiveFrom     DateTime
+  createdById       String
+  createdAt         DateTime           @default(now())
+
+  @@unique([offeringId, version])
+  @@index([offeringId, billingPeriod, effectiveFrom])
+  @@map("offering_price_versions")
+}
+
+model LeadActivity {
+  id          String   @id @default(uuid())
+  leadId      String
+  lead        Lead     @relation(fields: [leadId], references: [id])
+  type        String
+  note        String
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@index([leadId, createdAt])
+  @@map("lead_activities")
+}
+
+model CommercialQuotation {
+  id               String          @id @default(uuid())
+  quoteNumber      String
+  revision         Int             @default(1)
+  clientId         String?
+  client           Client?         @relation(fields: [clientId], references: [id])
+  leadId           String?
+  lead             Lead?           @relation(fields: [leadId], references: [id])
+  productEditionId String
+  productEdition   ProductEdition  @relation(fields: [productEditionId], references: [id])
+  customerName     String
+  billingPeriod    BillingPeriod
+  currencyCode     String          @default("LKR")
+  subtotalMinor    BigInt
+  discountMinor    BigInt          @default(0)
+  totalMinor       BigInt
+  recurringMinor   BigInt
+  status           QuotationStatus @default(DRAFT)
+  validUntil       DateTime
+  notes            String?
+  createdById      String
+  approvedById     String?
+  approvedAt       DateTime?
+  acceptedAt       DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  lines    CommercialQuotationLine[]
+  contract Contract?
+
+  @@unique([quoteNumber, revision])
+  @@index([status, createdAt])
+  @@map("commercial_quotations")
+}
+
+/// Descriptions and prices are snapshots; later catalogue changes never alter a quote.
+model CommercialQuotationLine {
+  id             String              @id @default(uuid())
+  quotationId    String
+  quotation      CommercialQuotation @relation(fields: [quotationId], references: [id])
+  position       Int
+  kind           QuotationLineKind
+  offeringId     String?
+  offering       CommercialOffering? @relation(fields: [offeringId], references: [id])
+  priceVersionId String?
+  description    String
+  quantity       Int
+  unitPriceMinor BigInt
+  lineTotalMinor BigInt
+  isRecurring    Boolean             @default(false)
+
+  @@index([quotationId])
+  @@map("commercial_quotation_lines")
+}
+
+model SubscriptionEvent {
+  id             String       @id @default(uuid())
+  subscriptionId String
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id])
+  type           String
+  fromStatus     String?
+  toStatus       String
+  metadata       Json         @default("{}")
+  createdById    String
+  createdAt      DateTime     @default(now())
+
+  @@index([subscriptionId, createdAt])
+  @@map("subscription_events")
+}
+
+model NexoraCreditNote {
+  id               String        @id @default(uuid())
+  creditNoteNumber String        @unique
+  invoiceId        String
+  invoice          NexoraInvoice @relation(fields: [invoiceId], references: [id])
+  amountMinor      BigInt
+  reason           String
+  idempotencyKey   String        @unique
+  createdById      String
+  createdAt        DateTime      @default(now())
+
+  @@index([invoiceId])
+  @@map("nexora_credit_notes")
 }

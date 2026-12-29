@@ -30,7 +30,10 @@ const PrintingPage = React.lazy(() =>
   import('./pages/PrintingPage').then((m) => ({ default: m.PrintingPage })),
 );
 const ExpensesPage = React.lazy(() =>
-  import('./pages/CoreAdminPages').then((m) => ({ default: m.ExpensesPage })),
+  import('./pages/finance/ExpensesPage').then((m) => ({ default: m.ExpensesPage })),
+);
+const FinancePage = React.lazy(() =>
+  import('./pages/finance/FinancePage').then((m) => ({ default: m.FinancePage })),
 );
 const UsersAndAuditPage = React.lazy(() =>
   import('./pages/CoreAdminPages').then((m) => ({ default: m.UsersAndAuditPage })),
@@ -171,6 +174,7 @@ function AuthenticatedRoutes(): React.JSX.Element {
           <Route path="/purchasing" element={<PurchasingPage />} />
           <Route path="/customers" element={<CustomersPage />} />
           <Route path="/expenses" element={<ExpensesPage />} />
+          <Route path="/finance" element={<FinancePage />} />
           <Route path="/reports" element={<ReportsPage />} />
           <Route path="/printing" element={<PrintingPage />} />
           <Route path="/users" element={<UsersAndAuditPage />} />

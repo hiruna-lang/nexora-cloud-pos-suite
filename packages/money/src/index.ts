@@ -165,6 +165,13 @@ export function formatQuantityScaled(scaled: bigint): string {
   return frac.length > 0 ? `${prefix}${whole.toString()}.${frac}` : `${prefix}${whole.toString()}`;
 }
 
+/** Multiplies two quantities, e.g. boxes by pieces per box, rounded half up to 4 decimals. */
+export function multiplyQuantity(a: string, b: string): string {
+  return formatQuantityScaled(
+    divideRound(parseQuantityScaled(a) * parseQuantityScaled(b), QUANTITY_SCALE, 'HALF_UP'),
+  );
+}
+
 /** Exact integer division with deterministic HALF_UP or HALF_EVEN rounding. */
 export function divideRound(
   numerator: bigint,

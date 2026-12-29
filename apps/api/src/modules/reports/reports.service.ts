@@ -3,10 +3,11 @@ import type { TenantPrismaClient } from '@nexora/db-tenant';
 import { formatMinorToDecimal, multiplyMinorByQuantity } from '@nexora/money';
 import { toCsv } from '@nexora/utilities';
 import { serializeSafeJson } from '../../common/filters/global-exception.filter';
+import { assertUserBranchAccess } from '../../common/guards/permission-entitlement.guard';
 
 @Injectable()
 export class ReportsService {
-  private resolveRange(fromStr?: string, toStr?: string): { from: Date; to: Date } {
+  resolveRange(fromStr?: string, toStr?: string): { from: Date; to: Date } {
     const to = toStr ? new Date(toStr) : new Date();
     const from = fromStr
       ? new Date(fromStr)
@@ -26,18 +27,21 @@ export class ReportsService {
 
   async getSalesSummary(params: {
     db: TenantPrismaClient;
+    branchIds: string[];
     branchId?: string;
     from?: string;
     to?: string;
   }) {
+    if (params.branchId) assertUserBranchAccess(params.branchIds, params.branchId);
+    const branchIds = params.branchId ? [params.branchId] : params.branchIds;
     const { from, to } = this.resolveRange(params.from, params.to);
     const saleWhere = {
       status: { in: ['COMPLETED', 'PARTIALLY_RETURNED', 'FULLY_RETURNED'] as Array<'COMPLETED' | 'PARTIALLY_RETURNED' | 'FULLY_RETURNED'> },
       completedAt: { gte: from, lte: to },
-      ...(params.branchId ? { branchId: params.branchId } : {}),
+      branchId: { in: branchIds },
     };
 
-    const [salesAgg, returnAgg, paymentBreakdown, topProducts, expensesAgg] = await Promise.all([
+    const [salesAgg, returnAgg, paymentBreakdown, topProducts, expensesAgg, returnLines] = await Promise.all([
       params.db.sale.aggregate({
         where: saleWhere,
         _count: { id: true },
@@ -54,7 +58,7 @@ export class ReportsService {
       params.db.saleReturn.aggregate({
         where: {
           createdAt: { gte: from, lte: to },
-          ...(params.branchId ? { originalSale: { branchId: params.branchId } } : {}),
+          originalSale: { branchId: { in: branchIds } },
         },
         _count: { id: true },
         _sum: { refundTotalMinor: true },
@@ -75,15 +79,29 @@ export class ReportsService {
       params.db.expense.aggregate({
         where: {
           incurredAt: { gte: from, lte: to },
-          ...(params.branchId ? { branchId: params.branchId } : {}),
+          status: 'APPROVED',
+          branchId: { in: branchIds },
         },
         _sum: { amountMinor: true },
       }),
+      // Refunds include tax; net sales must drop by the pre-tax part and COGS by restocked cost only
+      params.db.$queryRaw<Array<{ net: bigint; cogs: bigint }>>`
+        SELECT
+          COALESCE(SUM(ROUND(rl."refundMinor"::numeric * (sl."lineTotalMinor" - sl."taxMinor")
+            / NULLIF(sl."lineTotalMinor", 0))), 0)::bigint AS net,
+          COALESCE(SUM(CASE WHEN rl."disposition" = 'RESTOCKABLE'
+            THEN ROUND(sl."unitCostMinor" * rl."quantity") ELSE 0 END), 0)::bigint AS cogs
+        FROM sale_return_lines rl
+        JOIN sale_returns r ON r."id" = rl."saleReturnId"
+        JOIN sale_lines sl ON sl."id" = rl."saleLineId"
+        JOIN sales s ON s."id" = sl."saleId"
+        WHERE r."createdAt" >= ${from} AND r."createdAt" <= ${to}
+          AND s."branchId" = ANY(${branchIds}::text[])`,
     ]);
 
     const netSalesMinor =
-      (salesAgg._sum.netSubtotalMinor ?? 0n) - (returnAgg._sum.refundTotalMinor ?? 0n);
-    const cogsMinor = salesAgg._sum.totalCogsMinor ?? 0n;
+      (salesAgg._sum.netSubtotalMinor ?? 0n) - (returnLines[0]?.net ?? 0n);
+    const cogsMinor = (salesAgg._sum.totalCogsMinor ?? 0n) - (returnLines[0]?.cogs ?? 0n);
     const grossProfitMinor = netSalesMinor - cogsMinor;
 
     return serializeSafeJson({
@@ -120,9 +138,12 @@ export class ReportsService {
     });
   }
 
-  async getStockValuation(db: TenantPrismaClient, warehouseId?: string) {
+  async getStockValuation(db: TenantPrismaClient, branchIds: string[], warehouseId?: string) {
     const balances = await db.inventoryBalance.findMany({
-      where: warehouseId ? { warehouseId } : undefined,
+      where: {
+        warehouse: { branchId: { in: branchIds } },
+        ...(warehouseId ? { warehouseId } : {}),
+      },
       include: {
         warehouse: { select: { code: true, name: true } },
         variant: { select: { sku: true, name: true, sellingPriceMinor: true, reorderLevel: true } },
@@ -161,16 +182,19 @@ export class ReportsService {
 
   async exportSalesCsv(params: {
     db: TenantPrismaClient;
+    branchIds: string[];
     branchId?: string;
     from?: string;
     to?: string;
   }): Promise<string> {
+    if (params.branchId) assertUserBranchAccess(params.branchIds, params.branchId);
+    const branchIds = params.branchId ? [params.branchId] : params.branchIds;
     const { from, to } = this.resolveRange(params.from, params.to);
     const sales = await params.db.sale.findMany({
       where: {
         status: { in: ['COMPLETED', 'PARTIALLY_RETURNED', 'FULLY_RETURNED'] },
         completedAt: { gte: from, lte: to },
-        ...(params.branchId ? { branchId: params.branchId } : {}),
+        branchId: { in: branchIds },
       },
       include: {
         invoice: { select: { invoiceNumber: true } },

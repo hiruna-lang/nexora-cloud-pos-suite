@@ -38,6 +38,7 @@ export interface ReceiptDocument {
     isManualExternal: boolean;
   }>;
   changeMinor: number;
+  headerNote?: string;
   footerNote?: string;
 }
 
@@ -126,6 +127,7 @@ export function renderThermalReceiptHtml(
   <div class="center" style="font-size:11px;">${escapeHtml(doc.address)}</div>
   <div class="center" style="font-size:11px;">Tel: ${escapeHtml(doc.phone)}</div>
   ${doc.taxRegistrationNo ? `<div class="center" style="font-size:11px;">Tax Reg: ${escapeHtml(doc.taxRegistrationNo)}</div>` : ''}
+  ${doc.headerNote ? `<div class="center" style="font-size:11px;">${escapeHtml(doc.headerNote)}</div>` : ''}
   <div class="rule"></div>
   <div style="font-size:11px;">
     <div>Invoice: <strong>${escapeHtml(doc.invoiceNumber)}</strong></div>
@@ -152,6 +154,112 @@ export function renderThermalReceiptHtml(
   ${doc.changeMinor > 0 ? `<div class="bold" style="display:flex;justify-content:space-between;margin-top:4px;"><span>Change</span><span>${escapeHtml(formatCurrencyMinor(doc.changeMinor, doc.currencyCode))}</span></div>` : ''}
   <div class="rule"></div>
   <div class="center" style="font-size:11px;">${escapeHtml(doc.footerNote ?? 'Thank you for your business.')}</div>
+</body>
+</html>`;
+}
+
+export interface BusinessDocument {
+  title: string;
+  documentNumber: string;
+  issuedAtUtc: string;
+  businessName: string;
+  branchName: string;
+  address: string;
+  phone: string;
+  taxRegistrationNo?: string;
+  headerText?: string;
+  customer?: { name: string; phone?: string; address?: string };
+  /** Extra labelled facts, such as the order number or the expiry date */
+  references: Array<{ label: string; value: string }>;
+  currencyCode: string;
+  isDemo: boolean;
+  /** Prices are left out on documents such as delivery notes */
+  lines: Array<{
+    name: string;
+    quantityDecimal: string;
+    unitCode?: string;
+    unitPriceMinor?: number;
+    lineTotalMinor?: number;
+  }>;
+  totals: Array<{ label: string; amountMinor: number; isGrandTotal?: boolean }>;
+  termsText?: string;
+  footerText?: string;
+  showSignature: boolean;
+}
+
+/** Printable A4 invoice, quotation or delivery note. All business text is escaped. */
+export function renderBusinessDocumentHtml(doc: BusinessDocument): string {
+  const money = (minor: number) => escapeHtml(formatCurrencyMinor(minor, doc.currencyCode));
+  const text = (value: string) => escapeHtml(value).replace(/\n/g, '<br />');
+  const priced = doc.lines.some((l) => l.unitPriceMinor !== undefined);
+  const rows = doc.lines
+    .map(
+      (l, i) => `<tr>
+        <td>${i + 1}</td>
+        <td>${escapeHtml(l.name)}</td>
+        <td class="num">${escapeHtml(l.quantityDecimal)} ${escapeHtml(l.unitCode ?? '')}</td>
+        ${priced ? `<td class="num">${money(l.unitPriceMinor ?? 0)}</td><td class="num">${money(l.lineTotalMinor ?? 0)}</td>` : ''}
+      </tr>`,
+    )
+    .join('');
+  const totals = doc.totals
+    .map(
+      (t) =>
+        `<tr${t.isGrandTotal ? ' class="grand"' : ''}><td>${escapeHtml(t.label)}</td><td class="num">${money(t.amountMinor)}</td></tr>`,
+    )
+    .join('');
+  const facts = [
+    { label: 'Number', value: doc.documentNumber },
+    { label: 'Date', value: formatSriLankaDateTime(doc.issuedAtUtc) },
+    ...doc.references,
+  ]
+    .map((r) => `<div>${escapeHtml(r.label)}: <strong>${escapeHtml(r.value)}</strong></div>`)
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(doc.title)} ${escapeHtml(doc.documentNumber)}</title>
+<style>
+  @page { size: A4; margin: 15mm; }
+  body { font-family: "Noto Sans", "Noto Sans Sinhala", "Noto Sans Tamil", sans-serif; font-size: 12px; color: #0f172a; max-width: 180mm; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0; }
+  .top, .signatures { display: flex; justify-content: space-between; gap: 24px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  th, td { padding: 6px; border-bottom: 1px solid #cbd5e1; text-align: left; vertical-align: top; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .totals { width: 50%; margin-left: auto; }
+  .grand td { font-weight: 700; font-size: 14px; }
+  .demo { border: 1px solid #0f172a; padding: 6px; text-align: center; font-weight: 700; margin-bottom: 12px; }
+  .signatures { margin-top: 56px; }
+  .signatures div { width: 40%; border-top: 1px solid #0f172a; padding-top: 4px; text-align: center; }
+</style>
+</head>
+<body>
+  ${doc.isDemo ? '<div class="demo">DEMONSTRATION DOCUMENT — NOT VALID</div>' : ''}
+  <div class="top">
+    <div>
+      <strong>${escapeHtml(doc.businessName)}</strong>
+      <div>${escapeHtml(doc.branchName)}</div>
+      <div>${text(doc.address)}</div>
+      <div>Tel: ${escapeHtml(doc.phone)}</div>
+      ${doc.taxRegistrationNo ? `<div>Tax Reg: ${escapeHtml(doc.taxRegistrationNo)}</div>` : ''}
+      ${doc.headerText ? `<div>${text(doc.headerText)}</div>` : ''}
+    </div>
+    <div style="text-align:right;"><h1>${escapeHtml(doc.title)}</h1>${facts}</div>
+  </div>
+  ${doc.customer ? `<div style="margin-top:16px;">To: <strong>${escapeHtml(doc.customer.name)}</strong>${doc.customer.address ? `<div>${text(doc.customer.address)}</div>` : ''}${doc.customer.phone ? `<div>Tel: ${escapeHtml(doc.customer.phone)}</div>` : ''}</div>` : ''}
+  <table>
+    <thead><tr><th>#</th><th>Item</th><th class="num">Quantity</th>${priced ? '<th class="num">Unit price</th><th class="num">Amount</th>' : ''}</tr></thead>
+    <tbody>${rows}</tbody>
+  </table>
+  ${totals ? `<table class="totals"><tbody>${totals}</tbody></table>` : ''}
+  ${doc.termsText ? `<p><strong>Terms</strong><br />${text(doc.termsText)}</p>` : ''}
+  ${doc.showSignature ? '<div class="signatures"><div>Issued by</div><div>Received by</div></div>' : ''}
+  ${doc.footerText ? `<p style="text-align:center;">${text(doc.footerText)}</p>` : ''}
 </body>
 </html>`;
 }

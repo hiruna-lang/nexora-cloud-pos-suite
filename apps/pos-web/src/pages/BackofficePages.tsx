@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { formatCurrencyMinor, parseMajorToMinor } from '@nexora/money';
+import { PERMISSIONS } from '@nexora/permissions';
 import { formatSriLankaDateTime } from '@nexora/utilities';
 import {
   Alert,
@@ -17,7 +18,10 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Printer, RotateCcw } from 'lucide-react';
 import { useSession } from '../context/SessionContext';
+import { DocumentPrintButton, DocumentTemplatesCard } from '../components/DocumentTemplates';
 import { apiFetch, generateIdempotencyKey } from '../lib/api';
+import { QuickForm } from '../components/QuickForm';
+import { EditPriceButton, ScheduledPricesCard } from '../components/PriceManagement';
 import {
   PurchaseOrdersAndSupplierPaymentsPanel,
   StockCountsAndTransfersPanel,
@@ -141,6 +145,7 @@ export function ProductsPage(): React.JSX.Element {
             <th className="px-3 py-2 text-right">Cost</th>
             <th className="px-3 py-2 text-right">Selling Price</th>
             <th className="px-3 py-2 text-right">On Hand</th>
+            <th className="px-3 py-2 text-right">Action</th>
           </tr>
         </thead>
         <tbody className="divide-y text-xs">
@@ -159,11 +164,16 @@ export function ProductsPage(): React.JSX.Element {
                 <td className="px-3 py-2 text-right tabular-nums">
                   {Number(v.balances[0]?.quantityOnHand ?? 0)}
                 </td>
+                <td className="px-3 py-2 text-right">
+                  <EditPriceButton variant={v} />
+                </td>
               </tr>
             )),
           )}
         </tbody>
       </DataTable>
+
+      <ScheduledPricesCard />
 
       <Modal
         open={modalOpen}
@@ -824,6 +834,7 @@ export function SalesHistoryPage(): React.JSX.Element {
                     Reprint
                   </Button>
                 ) : null}
+                {s.invoice ? <DocumentPrintButton type="INVOICE" id={s.id} /> : null}
                 {(s.status === 'COMPLETED' || s.status === 'PARTIALLY_RETURNED') &&
                 s.lines.length > 0 ? (
                   <Button
@@ -1064,6 +1075,24 @@ export function CustomersPage(): React.JSX.Element {
                 >
                   Statement
                 </Button>
+                {session?.user.permissions.includes(PERMISSIONS.LOYALTY_MANAGE) ? (
+                  <QuickForm
+                    label="Points"
+                    title={`Adjust Loyalty Points — ${c.name}`}
+                    variant="ghost"
+                    path="/retail/loyalty/adjust"
+                    refreshKeys={['customers']}
+                    fields={[
+                      { name: 'points', label: 'Points to add, or minus to remove', required: true },
+                      { name: 'reason', label: 'Reason', required: true },
+                    ]}
+                    toBody={(v) => ({
+                      customerId: c.id,
+                      pointsDelta: Number(v['points']),
+                      reason: v['reason'],
+                    })}
+                  />
+                ) : null}
                 <Button
                   size="sm"
                   variant="outline"
@@ -1720,6 +1749,8 @@ export function SettingsPage(): React.JSX.Element {
           </Button>
         </CardContent>
       </Card>
+
+      <DocumentTemplatesCard />
     </div>
   );
 }

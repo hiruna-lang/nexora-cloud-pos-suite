@@ -5,7 +5,9 @@ import type { AuthenticatedUser, TenantContext } from '@nexora/types';
 import {
   checkoutSaleSchema,
   paginationQuerySchema,
+  quoteSaleSchema,
   type CheckoutSaleInput,
+  type QuoteSaleInput,
 } from '@nexora/validation';
 import {
   CurrentTenant,
@@ -41,10 +43,21 @@ export class SalesController {
     });
   }
 
+  @Post('quote')
+  @RequirePermissions(PERMISSIONS.POS_SELL)
+  quote(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(quoteSaleSchema)) body: QuoteSaleInput,
+  ) {
+    return this.salesService.quote({ db: req.tenantDb!, user, input: body });
+  }
+
   @Get()
   @RequirePermissions(PERMISSIONS.SALES_READ)
   list(
     @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
     @Query('branchId') branchId?: string,
     @Query('status') status?: 'HELD' | 'COMPLETED' | 'PARTIALLY_RETURNED' | 'FULLY_RETURNED',
     @Query(new ZodValidationPipe(paginationQuerySchema))
@@ -52,7 +65,7 @@ export class SalesController {
   ) {
     return this.salesService.listSales({
       db: req.tenantDb!,
-      branchId,
+      branchIds: branchId ? [branchId] : user.branchIds,
       status,
       page: pagination?.page ?? 1,
       pageSize: pagination?.pageSize ?? 25,

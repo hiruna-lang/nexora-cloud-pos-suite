@@ -1,6 +1,10 @@
 import { PRODUCT_EDITION_CODES } from '@nexora/types';
 import { z } from 'zod';
 
+export * from './commercial';
+export * from './finance';
+export * from './catalogue';
+
 export const uuidSchema = z.string().uuid();
 
 export const positiveDecimalStringSchema = z
@@ -147,6 +151,13 @@ export const closeShiftSchema = z
   .object({
     actualCashMinor: nonNegativeMinorSchema,
     notes: z.string().trim().max(500).optional(),
+    managerApproval: z
+      .object({
+        managerEmail: z.string().trim().email(),
+        passwordOrPin: z.string().min(4).max(128),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -191,6 +202,8 @@ export const checkoutSaleSchema = z
     salesRepId: uuidSchema.optional(),
     commissionRateBps: z.number().int().min(0).max(5000).optional(),
     holdOnly: z.boolean().default(false),
+    /** The held bill this checkout replaces */
+    resumesHeldSaleId: uuidSchema.optional(),
     notes: z.string().trim().max(500).optional(),
     invoiceDiscount: discountInputSchema.default({ type: 'NONE' }),
     serviceChargeBps: z.number().int().min(0).max(5000).default(0),
@@ -211,6 +224,19 @@ export const checkoutSaleSchema = z
     payments: z.array(paymentInputSchema).default([]),
   })
   .strict();
+
+/** The part of a checkout that decides its price */
+export const quoteSaleSchema = checkoutSaleSchema.pick({
+  branchId: true,
+  restaurantOrderId: true,
+  customerId: true,
+  couponCode: true,
+  applyPromotions: true,
+  invoiceDiscount: true,
+  serviceChargeBps: true,
+  cashRoundingUnitMinor: true,
+  lines: true,
+});
 
 // --- Returns & Refunds ---
 export const createReturnSchema = z
@@ -381,6 +407,7 @@ export const updateTenantSettingsSchema = z
     allowNegativeStock: z.boolean().optional(),
     ingredientDeductionPolicy: z.enum(['ON_SALE', 'ON_KITCHEN_PREP', 'MANUAL_ONLY']).optional(),
     loyaltyEarnPerMinor: z.number().int().min(100).max(1_000_000).optional(),
+    cashVarianceToleranceMinor: z.number().int().min(0).max(10_000_000).optional(),
   })
   .strict();
 
@@ -460,6 +487,9 @@ export const createExpenseSchema = z
     description: z.string().trim().min(3).max(300),
     amountMinor: z.number().int().positive(),
     paidFromCash: z.boolean().default(true),
+    registerShiftId: uuidSchema.optional(),
+    isReimbursable: z.boolean().optional(),
+    attachmentRef: z.string().trim().max(120).optional(),
   })
   .strict();
 
@@ -641,6 +671,7 @@ export const recordNexoraPaymentSchema = z
     amountMinor: z.number().int().positive(),
     method: z.enum(['BANK_TRANSFER', 'CASH', 'CHEQUE', 'CARD', 'LANKA_QR']),
     referenceNo: z.string().trim().max(80).optional(),
+    idempotencyKey: z.string().trim().min(8).max(128).optional(),
   })
   .strict();
 
@@ -770,6 +801,7 @@ export const createPromotionSchema = z
 
 export const evaluatePromotionsSchema = z
   .object({
+    branchId: uuidSchema.optional(),
     customerId: uuidSchema.optional(),
     couponCode: z.string().trim().max(40).optional(),
     lines: z
@@ -1040,6 +1072,17 @@ export const createQuotationSchema = z
           .strict(),
       )
       .min(1),
+  })
+  .strict();
+
+export const convertQuotationSchema = z
+  .object({
+    warehouseId: uuidSchema,
+    customerPoRef: z.string().trim().max(80).optional(),
+    salesRepId: uuidSchema.optional(),
+    deliveryDate: z.string().datetime().optional(),
+    routeLabel: z.string().trim().max(120).optional(),
+    reserveStock: z.boolean().default(true),
   })
   .strict();
 
@@ -1386,6 +1429,8 @@ export const consumeTesterStockSchema = z
 export const upsertCustomerBeautyProfileSchema = z
   .object({
     customerId: uuidSchema,
+    /** The customer agreed to these preferences being stored */
+    consentConfirmed: z.literal(true),
     skinType: z.string().trim().max(80).optional(),
     preferredShades: z.array(z.string().trim().max(60)).max(20).default([]),
     preferredBrands: z.array(z.string().trim().max(80)).max(20).default([]),
@@ -1641,6 +1686,7 @@ export type OpenShiftInput = z.infer<typeof openShiftSchema>;
 export type ShiftCashMovementInput = z.infer<typeof shiftCashMovementSchema>;
 export type CloseShiftInput = z.infer<typeof closeShiftSchema>;
 export type CheckoutSaleInput = z.infer<typeof checkoutSaleSchema>;
+export type QuoteSaleInput = z.infer<typeof quoteSaleSchema>;
 export type CreateReturnInput = z.infer<typeof createReturnSchema>;
 export type CreateRestaurantOrderInput = z.infer<typeof createRestaurantOrderSchema>;
 export type AddRestaurantOrderItemsInput = z.infer<typeof addRestaurantOrderItemsSchema>;
@@ -1705,6 +1751,7 @@ export type ConvertPackToUnitsInput = z.infer<typeof convertPackToUnitsSchema>;
 export type CreateProjectAccountInput = z.infer<typeof createProjectAccountSchema>;
 export type UpsertPriceTierInput = z.infer<typeof upsertPriceTierSchema>;
 export type CreateQuotationInput = z.infer<typeof createQuotationSchema>;
+export type ConvertQuotationInput = z.infer<typeof convertQuotationSchema>;
 export type CreateSalesOrderInput = z.infer<typeof createSalesOrderSchema>;
 export type DispatchDeliveryNoteInput = z.infer<typeof dispatchDeliveryNoteSchema>;
 export type InvoiceDeliveryNoteInput = z.infer<typeof invoiceDeliveryNoteSchema>;

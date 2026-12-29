@@ -15,6 +15,8 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '../../context/SessionContext';
 import { apiFetch } from '../../lib/api';
+import { BooklistForm } from './BooklistForm';
+import { ConsignmentActions } from './ConsignmentActions';
 
 export function BookshopCataloguePage(): React.JSX.Element {
   const { session } = useSession();
@@ -180,6 +182,7 @@ export function BookshopCataloguePage(): React.JSX.Element {
       <Card>
         <CardHeader>
           <CardTitle>School Booklist Bundles ({booklistsQuery.data?.length ?? 0})</CardTitle>
+          <BooklistForm />
         </CardHeader>
         <CardContent className="p-0 overflow-x-auto">
           <table className="w-full text-xs">
@@ -457,6 +460,7 @@ export function BookshopConsignmentPage(): React.JSX.Element {
                 <th className="px-3 py-2 text-right">Remaining</th>
                 <th className="px-3 py-2 text-right">Unsettled Payable</th>
                 <th className="px-3 py-2 text-left">Status</th>
+                <th className="px-3 py-2 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -476,6 +480,9 @@ export function BookshopConsignmentPage(): React.JSX.Element {
                     <Badge tone={lot.status === 'SETTLED' ? 'success' : 'neutral'}>
                       {lot.status}
                     </Badge>
+                  </td>
+                  <td className="px-3 py-2 text-right">
+                    <ConsignmentActions lot={lot} />
                   </td>
                 </tr>
               ))}

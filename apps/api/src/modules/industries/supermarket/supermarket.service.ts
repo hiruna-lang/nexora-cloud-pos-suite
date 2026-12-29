@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -12,7 +11,7 @@ import {
   parseQuantityScaled,
   QUANTITY_SCALE,
 } from '@nexora/money';
-import { hasAllPermissions, PERMISSIONS } from '@nexora/permissions';
+import { PERMISSIONS } from '@nexora/permissions';
 import type {
   ConfigureSupermarketProductInput,
   ConvertPackToUnitsInput,
@@ -22,6 +21,8 @@ import type {
 } from '@nexora/validation';
 import { CryptoService } from '../../../common/crypto/crypto.service';
 import { serializeSafeJson } from '../../../common/filters/global-exception.filter';
+import { applyScheduledPrices } from '../../../common/pricing/scheduled-price';
+import { verifyApprover } from '../../../common/crypto/verify-approver';
 import { IdempotencyService } from '../../../common/idempotency/idempotency.service';
 import { InventoryService } from '../../inventory/inventory.service';
 
@@ -200,6 +201,9 @@ export class SupermarketService {
         message: `No active product matches barcode, PLU, or SKU "${code}"`,
       });
     }
+
+    [variant] = await applyScheduledPrices(db, { warehouseId }, [variant]);
+    if (!variant) throw new NotFoundException({ code: 'LANE_ITEM_NOT_FOUND', message: 'Not found' });
 
     // Compute decimal weight from price-embedded label if price mode
     let quantityDecimal = parsedWeightDecimal ?? '1';
@@ -454,7 +458,14 @@ export class SupermarketService {
       orderBy: { recordedAt: 'desc' },
       take: 150,
     });
-    return serializeSafeJson(items);
+    const variants = await db.productVariant.findMany({
+      where: { id: { in: items.map((i) => i.variantId) } },
+      select: { id: true, name: true },
+    });
+    const names = new Map(variants.map((v) => [v.id, v.name]));
+    return serializeSafeJson(
+      items.map((i) => ({ ...i, variantName: names.get(i.variantId) ?? '' })),
+    );
   }
 
   async recordShrinkage(params: {
@@ -582,28 +593,6 @@ export class SupermarketService {
     reason: string;
     actorUserId: string;
   }) {
-    const manager = await params.db.user.findUnique({
-      where: { email: params.managerEmail.toLowerCase() },
-      include: { roles: { include: { role: true } } },
-    });
-    if (!manager || !manager.isActive) {
-      throw new ForbiddenException({ code: 'INVALID_MANAGER', message: 'Invalid manager account' });
-    }
-    const perms = Array.from(new Set(manager.roles.flatMap((r) => r.role.permissions)));
-    if (!hasAllPermissions(perms, [PERMISSIONS.POS_VOID_HELD])) {
-      throw new ForbiddenException({
-        code: 'MANAGER_VOID_FORBIDDEN',
-        message: 'Approver does not hold manager void authorisation',
-      });
-    }
-    const passOk = await this.crypto.verifySecret(manager.passwordHash, params.passwordOrPin);
-    const pinOk = manager.cashierPinHash
-      ? await this.crypto.verifySecret(manager.cashierPinHash, params.passwordOrPin)
-      : false;
-    if (!passOk && !pinOk) {
-      throw new ForbiddenException({ code: 'MANAGER_AUTH_FAILED', message: 'Invalid manager credentials' });
-    }
-
     const sale = await params.db.sale.findUnique({ where: { id: params.saleId } });
     if (!sale || sale.status !== 'HELD') {
       throw new BadRequestException({
@@ -611,11 +600,27 @@ export class SupermarketService {
         message: 'Only suspended/HELD bills may be voided; completed invoices require a linked Return/Credit Note',
       });
     }
+    const manager = await verifyApprover({
+      db: params.db,
+      crypto: this.crypto,
+      branchId: sale.branchId,
+      managerEmail: params.managerEmail,
+      passwordOrPin: params.passwordOrPin,
+      anyOfPermissions: [PERMISSIONS.POS_VOID_HELD],
+    });
 
-    const voided = await params.db.sale.update({
-      where: { id: sale.id },
+    // The status condition stops a void from overwriting a bill resumed at another lane
+    const { count } = await params.db.sale.updateMany({
+      where: { id: sale.id, status: 'HELD' },
       data: { status: 'VOIDED', notes: `VOIDED (${manager.email}): ${params.reason}` },
     });
+    if (count === 0) {
+      throw new ConflictException({
+        code: 'HELD_SALE_UNAVAILABLE',
+        message: 'This held bill was already resumed or voided',
+      });
+    }
+    const voided = await params.db.sale.findUniqueOrThrow({ where: { id: sale.id } });
     await params.db.auditEvent.create({
       data: {
         actorUserId: params.actorUserId,

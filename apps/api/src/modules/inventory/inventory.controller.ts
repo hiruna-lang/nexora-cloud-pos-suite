@@ -78,8 +78,8 @@ export class InventoryController {
 
   @Get('transfers')
   @RequirePermissions(PERMISSIONS.INVENTORY_READ)
-  transfers(@Req() req: TenantScopedRequest) {
-    return this.inventoryService.listTransfers(req.tenantDb!);
+  transfers(@Req() req: TenantScopedRequest, @CurrentUser() user: AuthenticatedUser) {
+    return this.inventoryService.listTransfers(req.tenantDb!, user.branchIds);
   }
 
   @Post('transfers')
@@ -108,8 +108,12 @@ export class InventoryController {
 
   @Get('counts')
   @RequirePermissions(PERMISSIONS.INVENTORY_READ)
-  counts(@Req() req: TenantScopedRequest, @Query('warehouseId') warehouseId?: string) {
-    return this.inventoryService.listStockCounts(req.tenantDb!, warehouseId);
+  counts(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('warehouseId') warehouseId?: string,
+  ) {
+    return this.inventoryService.listStockCounts(req.tenantDb!, user.branchIds, warehouseId);
   }
 
   @Post('counts')

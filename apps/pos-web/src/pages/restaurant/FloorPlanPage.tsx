@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { calculateSaleTotals, formatCurrencyMinor } from '@nexora/money';
+import { formatCurrencyMinor } from '@nexora/money';
 import type { PaymentMethod } from '@nexora/types';
 import {
   Alert,
@@ -16,6 +16,7 @@ import {
 } from '@nexora/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRightLeft, ChefHat, CreditCard, Plus, Printer, Split, UtensilsCrossed } from 'lucide-react';
+import { useSaleQuote } from '../../lib/useSaleQuote';
 import { useSession } from '../../context/SessionContext';
 import { apiFetch, generateIdempotencyKey } from '../../lib/api';
 
@@ -288,25 +289,28 @@ export function FloorPlanPage(): React.JSX.Element {
     },
   });
 
-  const settleTotals = React.useMemo(() => {
-    if (!settleContext) return null;
-    return calculateSaleTotals({
-      lines: settleContext.order.items.map((item) => ({
-        lineId: item.id,
-        unitPriceMinor: item.unitPriceMinor,
-        quantityDecimal: item.quantity,
-      })),
-      serviceChargeBps: settleContext.order.serviceChargeBps,
-    });
-  }, [settleContext]);
+  const settleLines = (settleContext?.order.items ?? []).map((i) => ({
+    variantId: i.variantId,
+    quantityDecimal: i.quantity,
+  }));
+  const settleQuote = useSaleQuote(
+    settleContext && activeBranch
+      ? {
+          branchId: activeBranch.id,
+          restaurantOrderId: settleContext.order.id,
+          serviceChargeBps: settleContext.order.serviceChargeBps,
+          lines: settleLines,
+        }
+      : null,
+  );
+  const settleTotals = settleQuote.totals;
 
   const settleTableMutation = useMutation({
     mutationFn: async () => {
       if (!settleContext || !activeBranch || !activeWarehouseId || !activeTerminalId || !openShift) {
         throw new Error('Open a cash register shift first to settle table bills.');
       }
-      // Compute server checkout payload using order items + configured dine-in service charge
-      const est = settleTotals?.grandTotalMinor ?? 0;
+      if (!settleTotals || !settleQuote.ready) throw new Error('Wait for the server total.');
       return apiFetch<{
         data: { id: string; invoice?: { invoiceNumber: string } };
       }>('/sales/checkout', {
@@ -319,16 +323,12 @@ export function FloorPlanPage(): React.JSX.Element {
           registerShiftId: openShift.id,
           restaurantOrderId: settleContext.order.id,
           serviceChargeBps: settleContext.order.serviceChargeBps,
-          lines: settleContext.order.items.map((i) => ({
-            variantId: i.variantId,
-            quantityDecimal: i.quantity,
-          })),
+          lines: settleLines,
           payments: [
             {
               method: settleMethod,
-              // Over-tender slightly if tax applies on server or let server validate exact due
-              amountMinor: Math.ceil(est * 1.25),
-              tenderedMinor: settleMethod === 'CASH' ? Math.ceil(est * 1.25) : undefined,
+              amountMinor: settleTotals.grandTotalMinor,
+              tenderedMinor: settleMethod === 'CASH' ? settleTotals.grandTotalMinor : undefined,
             },
           ],
         }),
@@ -745,7 +745,7 @@ export function FloorPlanPage(): React.JSX.Element {
             </Button>
             <Button
               variant="secondary"
-              disabled={!openShift || settleTableMutation.isPending}
+              disabled={!openShift || !settleQuote.ready || settleTableMutation.isPending}
               onClick={() => settleTableMutation.mutate()}
             >
               {settleTableMutation.isPending ? 'Settling...' : 'Confirm Settlement & Free Table'}
@@ -758,6 +758,7 @@ export function FloorPlanPage(): React.JSX.Element {
             Open a shift under Cash Register before settling table bills.
           </Alert>
         ) : null}
+        {settleQuote.error ? <Alert tone="danger">{settleQuote.error.message}</Alert> : null}
         {settleContext && settleTotals ? (
           <div className="space-y-3 text-xs">
             <div className="border rounded divide-y">
@@ -785,8 +786,25 @@ export function FloorPlanPage(): React.JSX.Element {
                   {formatCurrencyMinor(settleTotals.serviceChargeMinor, currency)}
                 </span>
               </div>
-              <div className="text-[11px] text-slate-500">
-                Applicable item VAT is computed authoritatively on the server during checkout.
+              <div className="flex justify-between">
+                <span>Tax</span>
+                <span className="tabular-nums">
+                  {formatCurrencyMinor(settleTotals.taxTotalMinor, currency)}
+                </span>
+              </div>
+              {settleTotals.totalDiscountMinor > 0 ? (
+                <div className="flex justify-between">
+                  <span>Discounts & promotions</span>
+                  <span className="tabular-nums">
+                    -{formatCurrencyMinor(settleTotals.totalDiscountMinor, currency)}
+                  </span>
+                </div>
+              ) : null}
+              <div className="flex justify-between border-t pt-1 text-sm font-bold">
+                <span>TOTAL</span>
+                <span className="tabular-nums">
+                  {formatCurrencyMinor(settleTotals.grandTotalMinor, currency)}
+                </span>
               </div>
             </div>
             <div>

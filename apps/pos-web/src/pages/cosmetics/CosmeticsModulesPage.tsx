@@ -15,12 +15,17 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '../../context/SessionContext';
 import { apiFetch, generateIdempotencyKey } from '../../lib/api';
+import { QuickForm } from '../../components/QuickForm';
+import { useProductOptions } from '../../lib/useProductOptions';
+import { BeautyProfiles } from './BeautyProfiles';
 
 export function CosmeticsOpsPage(): React.JSX.Element {
   const { session, activeWarehouseId } = useSession();
   const qc = useQueryClient();
   const currency = session?.tenant.currencyCode ?? 'LKR';
   const [search, setSearch] = React.useState('');
+  const [specOpen, setSpecOpen] = React.useState(false);
+  const { products: productOptions } = useProductOptions(specOpen);
   const [transferModal, setTransferModal] = React.useState(false);
   const [feedback, setFeedback] = React.useState<{ tone: 'success' | 'danger'; text: string } | null>(
     null,
@@ -166,6 +171,30 @@ export function CosmeticsOpsPage(): React.JSX.Element {
             onChange={(e) => setSearch(e.target.value)}
             className="w-64"
           />
+          <QuickForm
+            label="Set Shade Details"
+            path="/cosmetics/specs"
+            refreshKeys={['cosmetics-catalogue', 'cosmetics-reports']}
+            onOpen={() => setSpecOpen(true)}
+            fields={[
+              { name: 'productId', label: 'Product', required: true, options: productOptions },
+              { name: 'shade', label: 'Shade name' },
+              { name: 'hex', label: 'Shade colour, such as #C2185B' },
+              { name: 'fragrance', label: 'Fragrance family' },
+              { name: 'skin', label: 'Skin type' },
+              { name: 'pao', label: 'Months to use after opening' },
+              { name: 'size', label: 'Pack size' },
+            ]}
+            toBody={(v) => ({
+              productId: v['productId'],
+              shadeName: v['shade'] || undefined,
+              shadeHex: v['hex'] || undefined,
+              fragranceFamily: v['fragrance'] || undefined,
+              skinType: v['skin'] || undefined,
+              paoMonths: v['pao'] ? Number(v['pao']) : undefined,
+              packSizeLabel: v['size'] || undefined,
+            })}
+          />
         </CardHeader>
         <CardContent className="p-0 overflow-x-auto">
           <table className="w-full text-xs">
@@ -299,6 +328,8 @@ export function CosmeticsOpsPage(): React.JSX.Element {
           </CardContent>
         </Card>
       </div>
+
+      <BeautyProfiles />
 
       <Modal
         open={transferModal}

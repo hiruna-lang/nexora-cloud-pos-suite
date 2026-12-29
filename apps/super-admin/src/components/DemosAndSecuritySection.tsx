@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { ALL_PRODUCT_EDITIONS } from '@nexora/configuration';
 import type { ProductEditionCode } from '@nexora/types';
-import { formatSriLankaDateTime } from '@nexora/utilities';
+import { formatSriLankaDate, formatSriLankaDateTime } from '@nexora/utilities';
 import {
   Alert,
   Badge,
@@ -17,11 +17,13 @@ import {
 } from '@nexora/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { adminFetch } from '../lib/adminApi';
+import { LeadFollowUpButton } from './CommercialActions';
 
 export function LeadsAndTrialsSection(): React.JSX.Element {
   const qc = useQueryClient();
   const [trialModal, setTrialModal] = React.useState(false);
   const [convertDemo, setConvertDemo] = React.useState<{ id: string; businessName: string } | null>(null);
+  const [leadSearch, setLeadSearch] = React.useState('');
   const [issuedInviteUrl, setIssuedInviteUrl] = React.useState<string | null>(null);
   const [feedback, setFeedback] = React.useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
 
@@ -42,7 +44,7 @@ export function LeadsAndTrialsSection(): React.JSX.Element {
   });
 
   const leadsQuery = useQuery({
-    queryKey: ['cp-leads'],
+    queryKey: ['cp-leads', leadSearch],
     queryFn: () =>
       adminFetch<
         Array<{
@@ -52,10 +54,13 @@ export function LeadsAndTrialsSection(): React.JSX.Element {
           contactEmail: string;
           contactPhone: string;
           productEditionCode: string;
+          assignedToId?: string | null;
+          followUpAt?: string | null;
+          marketingOptIn: boolean;
           status: string;
           createdAt: string;
         }>
-      >('/control-plane/leads'),
+      >(`/control-plane/leads?search=${encodeURIComponent(leadSearch)}`),
   });
 
   const demosQuery = useQuery({
@@ -234,7 +239,15 @@ export function LeadsAndTrialsSection(): React.JSX.Element {
       </Card>
 
       <Card>
-        <CardHeader><CardTitle>Incoming Demo Portal Trial Requests (Leads)</CardTitle></CardHeader>
+        <CardHeader><CardTitle>Incoming Demo Portal Trial Requests (Leads)</CardTitle>
+          <Input
+            aria-label="Search leads"
+            className="h-8 w-56"
+            placeholder="Search name, email or phone"
+            value={leadSearch}
+            onChange={(e) => setLeadSearch(e.target.value)}
+          />
+        </CardHeader>
         <CardContent className="p-0">
           <DataTable className="border-0 rounded-none">
             <thead className="bg-slate-50 border-b text-xs text-slate-600">
@@ -252,8 +265,16 @@ export function LeadsAndTrialsSection(): React.JSX.Element {
                   <td className="px-3 py-2 font-medium">{l.businessName}</td>
                   <td className="px-3 py-2">{l.contactName} ({l.contactPhone})</td>
                   <td className="px-3 py-2 font-mono">{l.productEditionCode}</td>
-                  <td className="px-3 py-2"><Badge>{l.status}</Badge></td>
-                  <td className="px-3 py-2 text-right">
+                  <td className="px-3 py-2">
+                    <Badge>{l.status}</Badge>
+                    {l.followUpAt ? (
+                      <div className="mt-1 text-slate-500">
+                        Follow up {formatSriLankaDate(l.followUpAt)}
+                      </div>
+                    ) : null}
+                  </td>
+                  <td className="px-3 py-2 text-right space-x-1 whitespace-nowrap">
+                    <LeadFollowUpButton lead={l} />
                     <Button
                       size="sm"
                       variant="outline"

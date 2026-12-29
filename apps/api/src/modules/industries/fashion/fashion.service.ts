@@ -19,6 +19,7 @@ import type {
   SettleProductReservationInput,
 } from '@nexora/validation';
 import { serializeSafeJson } from '../../../common/filters/global-exception.filter';
+import { applyScheduledPrices } from '../../../common/pricing/scheduled-price';
 import { IdempotencyService } from '../../../common/idempotency/idempotency.service';
 import { InventoryService } from '../../inventory/inventory.service';
 
@@ -284,9 +285,13 @@ export class FashionService {
             });
           }
 
-          const replacement = await tx.productVariant.findUnique({
-            where: { id: params.input.replacementVariantId },
-          });
+          const [replacement] = await applyScheduledPrices(
+            tx,
+            { warehouseId: params.input.warehouseId },
+            await tx.productVariant.findMany({
+              where: { id: params.input.replacementVariantId },
+            }),
+          );
           if (!replacement || !replacement.isActive) {
             throw new NotFoundException({
               code: 'REPLACEMENT_VARIANT_NOT_FOUND',
@@ -390,9 +395,9 @@ export class FashionService {
 
   // --- Product Reservations / Layaway ---
 
-  async listProductReservations(db: TenantPrismaClient, branchId?: string) {
+  async listProductReservations(db: TenantPrismaClient, branchIds: string[]) {
     const items = await db.productReservation.findMany({
-      where: branchId ? { branchId } : undefined,
+      where: { branchId: { in: branchIds } },
       include: { customer: { select: { name: true, phone: true } } },
       orderBy: { createdAt: 'desc' },
       take: 100,
@@ -406,7 +411,11 @@ export class FashionService {
     actorUserId: string;
   }) {
     const created = await params.db.$transaction(async (tx) => {
-      const variant = await tx.productVariant.findUnique({ where: { id: params.input.variantId } });
+      const [variant] = await applyScheduledPrices(
+        tx,
+        { branchId: params.input.branchId },
+        await tx.productVariant.findMany({ where: { id: params.input.variantId } }),
+      );
       if (!variant) {
         throw new NotFoundException({ code: 'VARIANT_NOT_FOUND', message: 'Variant not found' });
       }

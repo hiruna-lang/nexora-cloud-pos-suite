@@ -4,6 +4,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { CommonModule } from './common/common.module';
 import { getEnv } from './common/config/env';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
+import { BranchScopeGuard } from './common/guards/branch-scope.guard';
 import { PermissionAndEntitlementGuard } from './common/guards/permission-entitlement.guard';
 import { SessionAuthGuard } from './common/guards/session-auth.guard';
 import { TenantResolutionGuard } from './common/guards/tenant-resolution.guard';
@@ -84,6 +85,7 @@ const env = getEnv();
     { provide: APP_GUARD, useClass: TenantResolutionGuard },
     { provide: APP_GUARD, useClass: SessionAuthGuard },
     { provide: APP_GUARD, useClass: PermissionAndEntitlementGuard },
+    { provide: APP_GUARD, useClass: BranchScopeGuard },
   ],
 })
 export class AppModule {}

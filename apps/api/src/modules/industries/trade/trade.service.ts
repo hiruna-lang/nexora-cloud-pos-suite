@@ -8,8 +8,8 @@ import type { TenantPrismaClient } from '@nexora/db-tenant';
 import {
   formatQuantityScaled,
   multiplyMinorByQuantity,
+  multiplyQuantity,
   parseQuantityScaled,
-  QUANTITY_SCALE,
 } from '@nexora/money';
 import type { AuthenticatedUser, TenantContext } from '@nexora/types';
 import type {
@@ -23,6 +23,7 @@ import type {
   RecordCustomerAdvanceInput,
   UpsertPriceTierInput,
 } from '@nexora/validation';
+import { nextDocumentNumber } from '../../../common/documents/document-number';
 import { serializeSafeJson } from '../../../common/filters/global-exception.filter';
 import { IdempotencyService } from '../../../common/idempotency/idempotency.service';
 import { InventoryService } from '../../inventory/inventory.service';
@@ -40,13 +41,6 @@ export class TradeService {
   ) {}
 
   /** Multiplies two scaled decimal strings (e.g. `2.5` boxes * `12` pcs/box = `30.0000` base pcs). */
-  private multiplyDecimals(a: string, b: string): string {
-    const aScaled = parseQuantityScaled(a);
-    const bScaled = parseQuantityScaled(b);
-    const product = (aScaled * bScaled + QUANTITY_SCALE / 2n) / QUANTITY_SCALE;
-    return formatQuantityScaled(product);
-  }
-
   /** Resolves authoritative unit price using CustomerPrice -> Wholesale PriceTier -> wholesale/retail price. */
   async resolveTradeUnitPriceMinor(params: {
     db: TenantPrismaClient;
@@ -161,9 +155,9 @@ export class TradeService {
 
   // --- Quotations -> Approval -> Sales Order Conversion ---
 
-  async listQuotations(db: TenantPrismaClient, branchId?: string) {
+  async listQuotations(db: TenantPrismaClient, branchIds: string[]) {
     const items = await db.quotation.findMany({
-      where: branchId ? { branchId } : undefined,
+      where: { branchId: { in: branchIds } },
       include: {
         customer: { select: { name: true, phone: true } },
         projectAccount: { select: { code: true, projectName: true } },
@@ -216,11 +210,16 @@ export class TradeService {
       });
     }
 
-    const quotationNumber = `QT-${Date.now().toString().slice(-7)}-${Math.floor(Math.random() * 90 + 10)}`;
     const validUntil = new Date(Date.now() + params.input.validDays * 86_400_000);
 
-    const qt = await params.db.quotation.create({
-      data: {
+    const qt = await params.db.$transaction(async (tx) => {
+      const quotationNumber = await nextDocumentNumber(
+        tx,
+        'QUOTATION',
+        `QT-${Date.now().toString().slice(-7)}-${Math.floor(Math.random() * 90 + 10)}`,
+      );
+      return tx.quotation.create({
+        data: {
         quotationNumber,
         branchId: params.input.branchId,
         customerId: params.input.customerId,
@@ -232,8 +231,9 @@ export class TradeService {
         notes: params.input.notes,
         createdById: params.actorUserId,
         lines: { create: preparedLines },
-      },
-      include: { lines: true },
+        },
+        include: { lines: true },
+      });
     });
 
     await params.db.auditEvent.create({
@@ -242,7 +242,7 @@ export class TradeService {
         action: 'TRADE.QUOTATION_CREATED',
         entityType: 'Quotation',
         entityId: qt.id,
-        metadata: { quotationNumber, grandTotalMinor: Number(subtotalBig) },
+        metadata: { quotationNumber: qt.quotationNumber, grandTotalMinor: Number(subtotalBig) },
       },
     });
     return serializeSafeJson(qt);
@@ -269,6 +269,8 @@ export class TradeService {
     warehouseId: string;
     customerPoRef?: string;
     salesRepId?: string;
+    deliveryDate?: string;
+    routeLabel?: string;
     reserveStock: boolean;
     actorUserId: string;
   }) {
@@ -294,6 +296,8 @@ export class TradeService {
         quotationId: qt.id,
         customerPoRef: params.customerPoRef,
         salesRepId: params.salesRepId,
+        deliveryDate: params.deliveryDate,
+        routeLabel: params.routeLabel,
         reserveStock: params.reserveStock,
         notes: qt.notes ?? undefined,
         lines: qt.lines.map((l) => ({
@@ -306,19 +310,14 @@ export class TradeService {
       },
     })) as unknown as { id: string };
 
-    await params.db.quotation.update({
-      where: { id: qt.id },
-      data: { status: 'CONVERTED', convertedOrderId: order.id },
-    });
-
     return order;
   }
 
   // --- Sales Orders & Backorders ---
 
-  async listSalesOrders(db: TenantPrismaClient, branchId?: string) {
+  async listSalesOrders(db: TenantPrismaClient, branchIds: string[]) {
     const items = await db.salesOrder.findMany({
-      where: branchId ? { branchId } : undefined,
+      where: { branchId: { in: branchIds } },
       include: {
         customer: { select: { name: true, phone: true } },
         projectAccount: { select: { code: true, projectName: true } },
@@ -368,7 +367,7 @@ export class TradeService {
         orderedQty: l.quantityDecimal,
         unitCode: l.unitCode,
         conversionFactor: l.conversionFactorDecimal,
-        baseUnitQty: this.multiplyDecimals(l.quantityDecimal, l.conversionFactorDecimal),
+        baseUnitQty: multiplyQuantity(l.quantityDecimal, l.conversionFactorDecimal),
         unitPriceMinor: BigInt(unitMinor),
         lineTotalMinor: lineTotal,
       });
@@ -377,6 +376,19 @@ export class TradeService {
     const orderNumber = `SO-${Date.now().toString().slice(-7)}-${Math.floor(Math.random() * 90 + 10)}`;
 
     const order = await params.db.$transaction(async (tx) => {
+      if (params.input.quotationId) {
+        // One quotation becomes one order, even when the request is repeated
+        const { count } = await tx.quotation.updateMany({
+          where: { id: params.input.quotationId, status: 'APPROVED' },
+          data: { status: 'CONVERTED' },
+        });
+        if (count === 0) {
+          throw new ConflictException({
+            code: 'QUOTATION_ALREADY_CONVERTED',
+            message: 'This quotation is not approved or already has a sales order',
+          });
+        }
+      }
       if (params.input.reserveStock) {
         for (const pl of preparedLines) {
           const locked = await tx.$queryRaw<
@@ -425,6 +437,12 @@ export class TradeService {
         },
         include: { lines: true },
       });
+      if (params.input.quotationId) {
+        await tx.quotation.update({
+          where: { id: params.input.quotationId },
+          data: { convertedOrderId: created.id },
+        });
+      }
 
       await tx.auditEvent.create({
         data: {
@@ -441,10 +459,10 @@ export class TradeService {
     return serializeSafeJson(order);
   }
 
-  async listBackorders(db: TenantPrismaClient, branchId?: string) {
+  async listBackorders(db: TenantPrismaClient, branchIds: string[]) {
     const orders = await db.salesOrder.findMany({
       where: {
-        ...(branchId ? { branchId } : {}),
+        branchId: { in: branchIds },
         status: { in: ['OPEN', 'PARTIALLY_DELIVERED'] },
       },
       include: {
@@ -500,6 +518,8 @@ export class TradeService {
       payload: params.input,
       handler: async () => {
         const delivery = await params.db.$transaction(async (tx) => {
+          // Two dispatches of one order must not both read the same remaining quantity
+          await tx.$queryRaw`SELECT id FROM sales_orders WHERE id = ${params.input.salesOrderId} FOR UPDATE`;
           const order = await tx.salesOrder.findUnique({
             where: { id: params.input.salesOrderId },
             include: { lines: true },
@@ -509,7 +529,11 @@ export class TradeService {
           }
 
           const lineMap = new Map(order.lines.map((l) => [l.id, l]));
-          const deliveryNumber = `DN-${Date.now().toString().slice(-7)}-${Math.floor(Math.random() * 90 + 10)}`;
+          const deliveryNumber = await nextDocumentNumber(
+            tx,
+            'DELIVERY_NOTE',
+            `DN-${Date.now().toString().slice(-7)}-${Math.floor(Math.random() * 90 + 10)}`,
+          );
           const dnLines: Array<{
             salesOrderLineId: string;
             variantId: string;
@@ -537,7 +561,7 @@ export class TradeService {
               });
             }
 
-            const baseUnitQty = this.multiplyDecimals(
+            const baseUnitQty = multiplyQuantity(
               reqLine.quantityDecimal,
               ol.conversionFactor.toString(),
             );
@@ -654,6 +678,9 @@ export class TradeService {
       payload: params.input,
       handler: async () => {
         const result = await params.db.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT o.id FROM sales_orders o
+            JOIN delivery_notes d ON d."salesOrderId" = o.id
+            WHERE d.id = ${params.input.deliveryNoteId} FOR UPDATE`;
           const dn = await tx.deliveryNote.findUnique({
             where: { id: params.input.deliveryNoteId },
             include: {
@@ -672,6 +699,21 @@ export class TradeService {
           }
 
           const order = dn.salesOrder;
+          await tx.$queryRaw`SELECT id FROM register_shifts WHERE id = ${params.input.registerShiftId} FOR UPDATE`;
+          const shift = await tx.registerShift.findUnique({
+            where: { id: params.input.registerShiftId },
+          });
+          if (
+            !shift ||
+            shift.status !== 'OPEN' ||
+            shift.branchId !== order.branchId ||
+            shift.terminalId !== params.input.terminalId
+          ) {
+            throw new BadRequestException({
+              code: 'REGISTER_SHIFT_NOT_OPEN',
+              message: "An open register shift at this order's branch is required to invoice",
+            });
+          }
           const olMap = new Map(order.lines.map((l) => [l.id, l]));
 
           let grandTotalBig = 0n;
@@ -704,7 +746,8 @@ export class TradeService {
               skuSnapshot: variant.sku,
               quantity: dnl.quantity.toString(),
               unitPriceMinor: ol.unitPriceMinor,
-              unitCostMinor: BigInt(unitCostMinor),
+              // Cost of one sold unit, e.g. a box of 100, to match the quantity on this line
+              unitCostMinor: multiplyMinorByQuantity(unitCostMinor, dnl.conversionFactor.toString()),
               lineTotalMinor: lineTotal,
               notes: `Invoiced from ${dn.deliveryNumber} (stock deducted at dispatch)`,
             });
@@ -723,6 +766,7 @@ export class TradeService {
           // Optional customer advance allocation
           let advanceAppliedBig = 0n;
           if (params.input.applyAdvanceId) {
+            await tx.$queryRaw`SELECT id FROM customer_advances WHERE id = ${params.input.applyAdvanceId} FOR UPDATE`;
             const adv = await tx.customerAdvance.findUnique({
               where: { id: params.input.applyAdvanceId },
             });
@@ -742,6 +786,12 @@ export class TradeService {
 
           const explicitPayBig = params.input.payments.reduce((s, p) => s + BigInt(p.amountMinor), 0n);
           const remainingCreditBig = grandTotalBig - advanceAppliedBig - explicitPayBig;
+          if (remainingCreditBig < 0n) {
+            throw new BadRequestException({
+              code: 'PAYMENT_EXCEEDS_TOTAL',
+              message: 'The payment is higher than the amount due on this delivery',
+            });
+          }
 
           // Enforce credit limit when invoice carries unpaid credit balance
           const creditPaymentsBig =
@@ -751,6 +801,7 @@ export class TradeService {
             (remainingCreditBig > 0n ? remainingCreditBig : 0n);
 
           if (creditPaymentsBig > 0n) {
+            await tx.$queryRaw`SELECT id FROM customers WHERE id = ${order.customerId} FOR UPDATE`;
             const cust = await tx.customer.findUniqueOrThrow({ where: { id: order.customerId } });
             const nextCustBal = cust.balanceMinor + creditPaymentsBig;
             if (cust.creditLimitMinor > 0n && nextCustBal > cust.creditLimitMinor) {
@@ -773,7 +824,7 @@ export class TradeService {
 
           const suffix = `${Date.now().toString().slice(-8)}-${Math.floor(Math.random() * 900 + 100)}`;
           const saleNumber = `TRD-${suffix}`;
-          const invoiceNumber = `INV-${suffix}`;
+          const invoiceNumber = await nextDocumentNumber(tx, 'INVOICE', `INV-${suffix}`);
 
           const allPayments = [
             ...params.input.payments.map((p) => ({
@@ -836,6 +887,26 @@ export class TradeService {
             },
             include: { invoice: true, lines: true, payments: true },
           });
+
+          const cashBig = params.input.payments
+            .filter((p) => p.method === 'CASH')
+            .reduce((s, p) => s + BigInt(p.amountMinor), 0n);
+          if (cashBig > 0n) {
+            await tx.registerShiftEntry.create({
+              data: {
+                registerShiftId: shift.id,
+                type: 'CASH_SALE',
+                amountMinor: cashBig,
+                reason: `Sale ${saleNumber}`,
+                referenceId: sale.id,
+                createdById: params.user.id,
+              },
+            });
+            await tx.registerShift.update({
+              where: { id: shift.id },
+              data: { expectedCashMinor: { increment: cashBig } },
+            });
+          }
 
           await tx.deliveryNote.update({
             where: { id: dn.id },
@@ -919,10 +990,25 @@ export class TradeService {
     actorUserId: string,
   ) {
     const updated = await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM cheque_records WHERE id = ${chequeId} FOR UPDATE`;
       const chq = await tx.chequeRecord.findUnique({ where: { id: chequeId } });
       if (!chq) throw new NotFoundException({ code: 'CHEQUE_NOT_FOUND', message: 'Cheque not found' });
+      const allowed = { RECEIVED: ['DEPOSITED', 'CLEARED', 'BOUNCED'], DEPOSITED: ['CLEARED', 'BOUNCED'], CLEARED: ['BOUNCED'], BOUNCED: [] as string[] };
+      if (!allowed[chq.status].includes(status)) {
+        throw new ConflictException({
+          code: 'CHEQUE_STATUS_INVALID',
+          message: `A ${chq.status.toLowerCase()} cheque cannot be marked ${status.toLowerCase()}`,
+        });
+      }
       const next = await tx.chequeRecord.update({ where: { id: chq.id }, data: { status } });
-      if (status === 'CLEARED' && chq.status !== 'CLEARED') {
+      if (status === 'BOUNCED' && chq.status === 'CLEARED') {
+        // The bank reversed the payment, so the customer owes the amount again
+        await tx.customer.update({
+          where: { id: chq.customerId },
+          data: { balanceMinor: { increment: chq.amountMinor } },
+        });
+      }
+      if (status === 'CLEARED') {
         await tx.customer.update({
           where: { id: chq.customerId },
           data: { balanceMinor: { decrement: chq.amountMinor } },
@@ -998,6 +1084,15 @@ export class TradeService {
     input: CreateWarrantyRecordInput;
     actorUserId: string;
   }) {
+    const soldLine = await params.db.saleLine.findFirst({
+      where: { saleId: params.input.saleId, variantId: params.input.variantId },
+    });
+    if (!soldLine) {
+      throw new BadRequestException({
+        code: 'WARRANTY_ITEM_NOT_SOLD',
+        message: 'This item is not on the selected sale',
+      });
+    }
     const startsAt = new Date();
     const expiresAt = new Date(startsAt);
     expiresAt.setMonth(expiresAt.getMonth() + params.input.durationMonths);

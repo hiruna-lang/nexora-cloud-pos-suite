@@ -1,8 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { TenantPrismaClient } from '@nexora/db-tenant';
 import {
   divideRound,
   formatQuantityScaled,
+  multiplyQuantity,
   parseQuantityScaled,
   toSafeNumber,
 } from '@nexora/money';
@@ -100,6 +101,18 @@ export class ReturnsService {
         const creditNoteNumber = `CN-${suffix}`;
 
         const created = await params.db.$transaction(async (tx) => {
+          // Serialise returns per sale: two concurrent returns must not refund the same units
+          await tx.$queryRaw`SELECT id FROM sales WHERE id = ${originalSale.id} FOR UPDATE`;
+          const currentLines = await tx.saleLine.findMany({ where: { saleId: originalSale.id } });
+          const changed = currentLines.some(
+            (l) => !l.returnedQuantity.equals(lineMap.get(l.id)!.returnedQuantity),
+          );
+          if (changed) {
+            throw new ConflictException({
+              code: 'SALE_RETURN_CONFLICT',
+              message: 'Another return was posted for this invoice; reload it and try again',
+            });
+          }
           const saleReturn = await tx.saleReturn.create({
             data: {
               returnNumber,
@@ -127,6 +140,21 @@ export class ReturnsService {
             include: { lines: true, creditNote: true },
           });
 
+          // Trade invoices sell in units such as boxes, while stock is held in base units
+          const deliveryNote = await tx.deliveryNote.findFirst({
+            where: { invoicedSaleId: originalSale.id },
+            include: { lines: true },
+          });
+          const baseUnitsPerSoldUnit = (saleLineId: string): string => {
+            const soldLine = originalSale.lines.find((l) => l.id === saleLineId);
+            const delivered = deliveryNote?.lines.find(
+              (d) =>
+                d.variantId === soldLine?.variantId &&
+                soldLine.itemNameSnapshot.endsWith(`(${d.unitCode})`),
+            );
+            return delivered?.conversionFactor.toString() ?? '1';
+          };
+
           for (const pl of preparedLines) {
             await tx.saleLine.update({
               where: { id: pl.saleLineId },
@@ -138,7 +166,10 @@ export class ReturnsService {
                 tx,
                 warehouseId: params.input.warehouseId,
                 variantId: pl.variantId,
-                quantityDeltaDecimal: pl.quantityDecimal,
+                quantityDeltaDecimal: multiplyQuantity(
+                  pl.quantityDecimal,
+                  baseUnitsPerSoldUnit(pl.saleLineId),
+                ),
                 movementType: 'SALE_RETURN',
                 allowNegativeStock: false,
                 referenceType: 'SaleReturn',
