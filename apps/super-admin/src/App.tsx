@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { DevicesSection } from './components/DevicesSection';
 import { Operations } from './components/Operations';
 import * as React from 'react';
 import { ALL_PRODUCT_EDITIONS } from '@nexora/configuration';
@@ -57,6 +58,7 @@ type SectionKey =
   | 'demos'
   | 'subscriptions'
   | 'invoices'
+  | 'devices'
   | 'events' | 'allocation' | 'jobs'
   | 'infrastructure'
   | 'support'
@@ -379,6 +381,7 @@ function SuperAdminConsole(): React.JSX.Element {
     { key: 'infrastructure', label: 'Servers, Backups & Releases', icon: Server },
     { key: 'allocation', label: 'Tenant Allocation', icon: Building2 },
     { key: 'jobs', label: 'Provisioning Jobs', icon: Server },
+    { key:'devices', label:'Devices & Terminals',icon:Server },
     { key: 'events', label: 'Incidents & Maintenance', icon: Activity },
     { key: 'support', label: 'Support & Access Grants', icon: LifeBuoy },
     { key: 'security', label: 'Admins, MFA & Audit', icon: KeyRound },
@@ -727,6 +730,7 @@ function SuperAdminConsole(): React.JSX.Element {
         {section === 'invoices' ? <NexoraInvoicesSection /> : null}
         {section === 'infrastructure' ? <InfrastructureAndReleasesSection /> : null}
         {(section === 'allocation' || section === 'events' || section === 'jobs') && <Operations key={section} mode={section} />}
+        {section === 'devices' && <DevicesSection/>}
         {section === 'support' ? <SupportTicketsAndGrantsSection /> : null}
         {section === 'security' ? <AdminsMfaAndAuditSection /> : null}
       </main>

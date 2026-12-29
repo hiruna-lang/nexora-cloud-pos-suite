@@ -472,3 +472,35 @@ model OperationalEvent {
   @@index([serverId, updatedAt])
   @@map("operational_events")
 }
+
+model ManagedDevice {
+  id String @id @default(uuid())
+  tenantId String
+  environment TenantEnvironment
+  branchId String
+  terminalId String
+  printerId String?
+  name String
+  pairingDigest String? @unique
+  pairingExpiresAt DateTime?
+  credentialDigest String? @unique
+  pairedAt DateTime?
+  lastSeenAt DateTime?
+  bridgeVersion String?
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  activity DeviceActivity[]
+  @@index([tenantId,branchId,createdAt])
+  @@map("managed_devices")
+}
+
+model DeviceActivity {
+  id String @id @default(uuid())
+  deviceId String
+  device ManagedDevice @relation(fields:[deviceId], references:[id])
+  actorId String
+  action String
+  createdAt DateTime @default(now())
+  @@index([deviceId,createdAt])
+  @@map("device_activity")
+}

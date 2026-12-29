@@ -1,3 +1,4 @@
+import { DevicePairing } from './DevicePairing';
 import * as React from 'react';
 import { formatSriLankaDateTime } from '@nexora/utilities';
 import {
@@ -42,7 +43,7 @@ interface PrintJobRow {
 }
 
 export function PrintingPage(): React.JSX.Element {
-  const { activeBranch } = useSession();
+  const { activeBranch, session } = useSession();
   const qc = useQueryClient();
   const [modalOpen, setModalOpen] = React.useState(false);
   const [form, setForm] = React.useState({
@@ -180,6 +181,7 @@ export function PrintingPage(): React.JSX.Element {
         </div>
       </div>
 
+      {activeBranch && <DevicePairing key={activeBranch.id} branch={activeBranch} printers={profilesQuery.data??[]} manage={session?.user.permissions.includes('printer.manage')??false}/>}
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
       <Card>

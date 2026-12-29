@@ -70,13 +70,23 @@ export function sendToTcpThermalPrinter(
   });
 }
 
-function setCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
-  const origin = req.headers.origin;
-  if (
-    origin &&
-    (origin.startsWith('http://localhost:') ||
-      origin.startsWith('https://') && origin.endsWith('.nexorapos.lk'))
-  ) {
+/** Operator provisions exact host:port pairs locally, never through an HTTP request. */
+export function approvedPrinter(host:unknown,port:unknown,targets = process.env['PRINT_BRIDGE_TARGETS'] ?? ''):boolean {
+  return typeof host==='string' && /^[a-zA-Z0-9.-]{1,253}$/.test(host) &&
+    Number.isInteger(port) && targets.split(',').some(target=>target.trim()===host+':'+String(port));
+}
+export function allowedBridgeOrigin(origin:string):boolean {
+  try {
+    const url=new URL(origin);
+    if(url.origin!==origin)return false;
+    if(url.hostname==='localhost' && url.protocol==='http:')return url.port==='5173';
+    return url.protocol==='https:' && !url.port && /^[a-z0-9-]+\.nexorapos\.lk$/.test(url.hostname);
+  } catch {return false;}
+}
+function setCorsHeaders(req: IncomingMessage,res: ServerResponse):void {
+  const origin=req.headers.origin;
+  if(origin&&allowedBridgeOrigin(origin)){
+    res.setHeader('Vary','Origin');
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -90,6 +100,10 @@ function setCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
  */
 export function startLocalPrintBridge(port = Number(process.env['PRINT_BRIDGE_PORT'] ?? '9100')) {
   const server = createServer((req, res) => {
+    if((req.headers.origin && !allowedBridgeOrigin(req.headers.origin)) ||
+      (req.method==='POST' && !req.headers.origin)){
+      res.writeHead(403);res.end();return;
+    }
     setCorsHeaders(req, res);
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
@@ -103,6 +117,7 @@ export function startLocalPrintBridge(port = Number(process.env['PRINT_BRIDGE_PO
         JSON.stringify({
           status: 'ok',
           service: 'nexora-local-print-bridge',
+          version: '0.1.0',
           bind: '127.0.0.1',
           port,
           supports: ['ESCPOS_UTF8', 'HTML_RASTER'],
@@ -112,16 +127,25 @@ export function startLocalPrintBridge(port = Number(process.env['PRINT_BRIDGE_PO
     }
 
     if (req.method === 'POST' && req.url === '/print') {
+      if(req.headers['content-type']?.split(';')[0]?.trim()!=='application/json'){
+        res.writeHead(415);res.end();return;
+      }
       const chunks: Buffer[] = [];
-      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      let size=0;
+      req.on('data', (chunk: Buffer) => {
+        size+=chunk.length;
+        if(size<=1024*1024)chunks.push(chunk);
+      });
       req.on('end', async () => {
+        if(size>1024*1024){res.writeHead(413);res.end();return;}
         try {
           const payload = JSON.parse(Buffer.concat(chunks).toString('utf8')) as LocalPrintBridgeJob & {
             tcpHost?: string;
             tcpPort?: number;
             dryRun?: boolean;
           };
-          if (!payload.jobId || !payload.htmlContent) {
+          if (typeof payload.jobId!=='string' || !payload.jobId || typeof payload.htmlContent!=='string' || !payload.htmlContent ||
+              (payload.dryRun!==undefined && typeof payload.dryRun!=='boolean')) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ ok: false, error: 'Missing jobId or htmlContent' }));
             return;
@@ -129,6 +153,10 @@ export function startLocalPrintBridge(port = Number(process.env['PRINT_BRIDGE_PO
 
           const escPosBuffer = buildEscPosBuffer(payload);
           if (payload.tcpHost && !payload.dryRun) {
+            if(!approvedPrinter(payload.tcpHost,payload.tcpPort??9100)){
+              res.writeHead(403,{'Content-Type':'application/json'});
+              res.end(JSON.stringify({ok:false,error:'Printer is not approved on this workstation'}));return;
+            }
             await sendToTcpThermalPrinter(payload.tcpHost, payload.tcpPort ?? 9100, escPosBuffer);
           }
 
@@ -142,12 +170,12 @@ export function startLocalPrintBridge(port = Number(process.env['PRINT_BRIDGE_PO
               dispatchedToHardware: Boolean(payload.tcpHost && !payload.dryRun),
             }),
           );
-        } catch (err) {
+        } catch {
           res.writeHead(502, { 'Content-Type': 'application/json' });
           res.end(
             JSON.stringify({
               ok: false,
-              error: err instanceof Error ? err.message : 'Print dispatch failed',
+              error: 'Print dispatch failed',
             }),
           );
         }

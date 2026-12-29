@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildEscPosBuffer, stripHtmlToLines } from './index';
+import { approvedPrinter, allowedBridgeOrigin, buildEscPosBuffer, stripHtmlToLines } from './index';
 
 describe('@nexora/print-bridge ESC/POS encoder', () => {
   it('encodes thermal ESC/POS init, UTF-8 text, cash drawer kick, partial cut, and copies', () => {
@@ -28,4 +28,24 @@ describe('@nexora/print-bridge ESC/POS encoder', () => {
     const lines = stripHtmlToLines('<style>body{color:#000}</style><div>A &amp; B</div><p>Total: LKR 1,000.00</p>');
     expect(lines).toEqual(['A & B', 'Total: LKR 1,000.00']);
   });
+});
+
+it('accepts only supported browser origins',()=>{
+  expect(allowedBridgeOrigin('http://localhost:5173')).toBe(true);
+  expect(allowedBridgeOrigin('https://shop.nexorapos.lk')).toBe(true);
+  expect(allowedBridgeOrigin('https://shop.nexorapos.lk.example.org')).toBe(false);
+  expect(allowedBridgeOrigin('http://localhost:9000')).toBe(false);
+});
+it('preserves English, Sinhala and Tamil text for encoding',()=>{
+  const text='Receipt ???????? ?????';
+  for (const paperWidth of ['58mm','80mm'] as const){
+    const bytes=buildEscPosBuffer({jobId:'local',printerProfileName:'test',paperWidth,renderMode:'ESCPOS_UTF8',htmlContent:text,openCashDrawer:false,copies:1});
+    expect(bytes.toString('utf8')).toContain(text);
+  }
+});
+
+it('requires local authorization of each printer endpoint',()=>{
+  expect(approvedPrinter('counter',9100,'')).toBe(false);
+  expect(approvedPrinter('counter',9100,'counter:9100, kitchen:9100')).toBe(true);
+  expect(approvedPrinter('counter',9101,'counter:9100')).toBe(false);
 });
