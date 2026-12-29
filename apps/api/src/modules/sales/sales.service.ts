@@ -26,6 +26,7 @@ import { nextDocumentNumber } from '../../common/documents/document-number';
 import { serializeSafeJson } from '../../common/filters/global-exception.filter';
 import { IdempotencyService } from '../../common/idempotency/idempotency.service';
 import { applyScheduledPrices } from '../../common/pricing/scheduled-price';
+import { requirePaymentMethods } from '../branches/payment-policy';
 import { InventoryService } from '../inventory/inventory.service';
 
 function resolvePaymentVerificationMode(method: PaymentMethod): PaymentVerificationMode {
@@ -310,6 +311,9 @@ export class SalesService {
         const invoicePrefix = settings?.invoicePrefix ?? 'INV';
 
         const createdSale = await params.db.$transaction(async (tx) => {
+          if (!params.input.holdOnly) {
+            await requirePaymentMethods(tx, params.input.branchId, params.input.payments);
+          }
           if (params.input.resumesHeldSaleId) {
             // Closes the held bill in the same transaction, so two tills cannot both sell it
             const { count } = await tx.sale.updateMany({

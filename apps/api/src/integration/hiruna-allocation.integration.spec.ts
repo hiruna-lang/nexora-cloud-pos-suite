@@ -255,7 +255,7 @@ describeTenantLive('Hiruna Allocation — Live Tenant POS, Offline Sync & Servic
   const idempotency = new IdempotencyService(crypto);
   const inventoryService = new InventoryService(idempotency);
   const salesService = new SalesService(idempotency, inventoryService);
-  const shiftsService = new ShiftsService();
+  const shiftsService = new ShiftsService(crypto);
   const branchesService = new BranchesService(controlDb as unknown as ControlPrismaService);
   const offlineSyncService = new OfflineSyncService(salesService);
   const restaurantService = new RestaurantService(
@@ -811,7 +811,9 @@ describeTenantLive('Hiruna Allocation — Live Tenant POS, Offline Sync & Servic
       name: `Chair ${tag}`,
       resourceType: 'CHAIR',
     });
-    const firstSlot = new Date(Date.now() + 120 * 86_400_000).toISOString();
+    const firstSlot = new Date(
+      Date.now() + (150 + Math.floor(Math.random() * 800)) * 86_400_000,
+    ).toISOString();
     const series = (await salonService.bookRecurringSeries({
       db,
       actorUserId: ctx.user.id,

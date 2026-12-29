@@ -17,6 +17,8 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '../context/SessionContext';
 import { apiFetch, generateIdempotencyKey } from '../lib/api';
+import { DocumentTemplatesCard } from '../components/DocumentTemplates';
+import { BranchPayments } from './BranchPayments';
 import {
   enqueueLocalOfflineCashTx,
   getOrCreateOfflineDeviceId,
@@ -601,6 +603,13 @@ export function SettingsAndGovernancePage(): React.JSX.Element {
             </Button>
           </CardContent>
         </Card>
+      ) : null}
+
+      {tab === 'business' && activeBranch ? (
+        <div className="max-w-3xl space-y-4">
+          <BranchPayments key={`${activeBranch.id}-${activeBranch.paymentVersion}`} branch={activeBranch} />
+          <DocumentTemplatesCard />
+        </div>
       ) : null}
 
       {tab === 'branches' ? (

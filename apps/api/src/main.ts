@@ -23,9 +23,10 @@ async function bootstrap(): Promise<void> {
 
   const app = await NestFactory.create(AppModule, { logger });
   // Money columns are BigInt, which JSON cannot encode. Services that already convert are unaffected.
-  app.getHttpAdapter().getInstance().set('json replacer', (_key: string, value: unknown) =>
-    typeof value === 'bigint' ? Number(value) : value,
-  );
+  app.getHttpAdapter().getInstance().set('json replacer', (_key: string, value: unknown) => {
+    if (typeof value !== 'bigint') return value;
+    return Number.isSafeInteger(Number(value)) ? Number(value) : value.toString();
+  });
   app.setGlobalPrefix('api/v1');
   app.enableShutdownHooks();
 

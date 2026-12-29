@@ -24,6 +24,7 @@ import { HeldBillsButton } from '../components/HeldBills';
 import { useSaleQuote } from '../lib/useSaleQuote';
 import { useSession } from '../context/SessionContext';
 import { apiFetch, ApiError, generateIdempotencyKey } from '../lib/api';
+import { checkoutMethods } from './BranchPayments';
 
 interface ProductVariantRow {
   id: string;
@@ -72,7 +73,18 @@ export function PosTerminalPage(): React.JSX.Element {
   const [couponCode, setCouponCode] = React.useState('');
   const [voucherCode, setVoucherCode] = React.useState('');
   const [payModalOpen, setPayModalOpen] = React.useState(false);
-  const [paymentMethod, setPaymentMethod] = React.useState<PaymentMethod>('CASH');
+  const [chosenPaymentMethod, setPaymentMethod] = React.useState<PaymentMethod>('CASH');
+  const availablePaymentMethods = checkoutMethods.filter(
+    (m) => !activeBranch?.paymentMethods || activeBranch.paymentMethods.includes(m),
+  );
+  const paymentMethod = availablePaymentMethods.includes(chosenPaymentMethod)
+    ? chosenPaymentMethod
+    : availablePaymentMethods[0];
+  React.useEffect(() => {
+    setPaymentMethod('CASH');
+    setTenderedMajor('');
+    setVoucherCode('');
+  }, [activeBranch?.id, activeBranch?.paymentVersion]);
   const [tenderedMajor, setTenderedMajor] = React.useState('');
   const [paymentRef, setPaymentRef] = React.useState('');
   const [errorBanner, setErrorBanner] = React.useState<string | null>(null);
@@ -232,6 +244,9 @@ export function PosTerminalPage(): React.JSX.Element {
     mutationFn: async (opts: { holdOnly: boolean }) => {
       if (!activeBranch || !activeWarehouseId || !activeTerminalId || !openShift) {
         throw new Error('Open a cash register shift before completing checkout.');
+      }
+      if (!opts.holdOnly && !paymentMethod) {
+        throw new Error('No authorized payment method available for this branch.');
       }
       const tenderedMinor =
         paymentMethod === 'CASH' && tenderedMajor.trim()
@@ -603,7 +618,7 @@ export function PosTerminalPage(): React.JSX.Element {
             </Button>
             <Button
               variant="secondary"
-              disabled={checkoutMutation.isPending || !quote.ready || !splitValid}
+              disabled={checkoutMutation.isPending || !quote.ready || !splitValid || !paymentMethod}
               onClick={() => checkoutMutation.mutate({ holdOnly: false })}
             >
               {checkoutMutation.isPending ? 'Confirming on Server...' : 'Confirm & Complete Sale'}
@@ -622,9 +637,7 @@ export function PosTerminalPage(): React.JSX.Element {
           <div>
             <Label>Payment Method</Label>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-              {(
-                ['CASH', 'CARD', 'LANKA_QR', 'BANK_TRANSFER', 'GIFT_VOUCHER', 'STORE_CREDIT'] as PaymentMethod[]
-              ).map((m) => (
+              {availablePaymentMethods.map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -650,7 +663,9 @@ export function PosTerminalPage(): React.JSX.Element {
                 />
               </div>
             ) : null}
-            {paymentMethod === 'CARD' || paymentMethod === 'LANKA_QR' ? (
+            {paymentMethod === 'CARD' ||
+            paymentMethod === 'LANKA_QR' ||
+            paymentMethod === 'BANK_TRANSFER' ? (
               <div className="mt-1.5 text-[11px] text-amber-800">
                 Recorded as manual external confirmation (verify terminal/QR slip before confirming).
               </div>
@@ -700,7 +715,7 @@ export function PosTerminalPage(): React.JSX.Element {
               >
                 <option value="">No split</option>
                 {(['CASH', 'CARD', 'LANKA_QR', 'BANK_TRANSFER'] as PaymentMethod[])
-                  .filter((m) => m !== paymentMethod)
+                  .filter((m) => m !== paymentMethod && availablePaymentMethods.includes(m))
                   .map((m) => (
                     <option key={m} value={m}>
                       {m.replace('_', ' ')}
@@ -727,7 +742,7 @@ export function PosTerminalPage(): React.JSX.Element {
                   />
                 </div>
                 <p className="col-span-3 text-xs text-slate-600">
-                  {splitValid
+                  {splitValid && paymentMethod
                     ? `${paymentMethod.replace('_', ' ')} pays ${formatCurrencyMinor(dueMinor, currency)}`
                     : 'Enter a split amount below the total, with a different payment method.'}
                 </p>

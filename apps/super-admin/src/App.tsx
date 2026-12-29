@@ -22,6 +22,7 @@ import {
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
+  BarChart3,
   Building2,
   CreditCard,
   FileSpreadsheet,
@@ -33,12 +34,18 @@ import {
   PackageCheck,
   Server,
   ShieldAlert,
+  Tags,
   TestTube2,
 } from 'lucide-react';
 import {
   NexoraInvoicesSection,
   SubscriptionsAndContractsSection,
 } from './components/BillingAndContractsSection';
+import {
+  CommercialReportsSection,
+  PlansSection,
+  QuotationsSection,
+} from './components/CommercialSection';
 import {
   ClientConfigManagerModal,
   GovernanceAndSessionsSection,
@@ -61,10 +68,15 @@ type SectionKey =
   | 'products'
   | 'clients'
   | 'demos'
+  | 'plans'
+  | 'quotations'
   | 'subscriptions'
   | 'invoices'
+  | 'commercial-reports'
   | 'devices'
-  | 'events' | 'allocation' | 'jobs'
+  | 'events'
+  | 'allocation'
+  | 'jobs'
   | 'infrastructure'
   | 'support'
   | 'security';
@@ -388,8 +400,11 @@ function SuperAdminConsole(): React.JSX.Element {
     { key: 'products', label: 'POS Products (15)', icon: PackageCheck },
     { key: 'clients', label: 'Clients & Onboarding', icon: Building2 },
     { key: 'demos', label: 'Leads & Private Trials', icon: TestTube2 },
+    { key: 'plans', label: 'Plans & Pricing', icon: Tags },
+    { key: 'quotations', label: 'Quotations', icon: FileSpreadsheet },
     { key: 'subscriptions', label: 'Subscriptions & Contracts', icon: FileText },
     { key: 'invoices', label: 'Nexora Invoices & Pay', icon: CreditCard },
+    { key: 'commercial-reports', label: 'Commercial Reports', icon: BarChart3 },
     { key: 'infrastructure', label: 'Servers, Backups & Releases', icon: Server },
     { key: 'allocation', label: 'Tenant Allocation', icon: Building2 },
     { key: 'jobs', label: 'Provisioning Jobs', icon: Server },
@@ -747,6 +762,9 @@ function SuperAdminConsole(): React.JSX.Element {
         ) : null}
 
         {section === 'demos' ? <LeadsAndTrialsSection /> : null}
+        {section === 'plans' ? <PlansSection /> : null}
+        {section === 'quotations' ? <QuotationsSection /> : null}
+        {section === 'commercial-reports' ? <CommercialReportsSection /> : null}
         {section === 'subscriptions' ? <SubscriptionsAndContractsSection /> : null}
         {section === 'invoices' ? <NexoraInvoicesSection /> : null}
         {section === 'infrastructure' ? <InfrastructureAndReleasesSection /> : null}
