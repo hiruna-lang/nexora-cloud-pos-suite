@@ -43,9 +43,27 @@ live('managed device credentials', () => {
     expect(list.items[0]?.bridgeVersion).toBe('0.1.0');
     expect(JSON.stringify(list)).not.toMatch(/Digest|credential|pairingCode/);
     await expect(service.revoke(registration.id, actor, other)).rejects.toThrow();
+    await expect(service.rotate(other, actor, token)).rejects.toThrow();
+    await expect(
+      service.rotate({ ...scope, branchId: randomUUID() }, actor, token),
+    ).rejects.toThrow();
+    const rotate = () => service.rotate(scope, actor, token);
+    const results = await Promise.allSettled([rotate(), rotate()]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const rotated = results.find((r) => r.status === 'fulfilled');
+    if (rotated?.status !== 'fulfilled') throw Error('Rotation failed');
+    expect(
+      await db.deviceActivity.count({
+        where: { deviceId: registration.id, action: 'CREDENTIAL_ROTATED' },
+      }),
+    ).toBe(1);
+    await expect(service.ping(scope, token)).rejects.toThrow();
+    await service.ping(scope, rotated.value.credential);
     const admin = await db.adminUser.findFirstOrThrow();
     await service.revoke(registration.id, admin.id);
     await expect(service.ping(scope, token)).rejects.toThrow();
+    await expect(service.rotate(scope, actor, rotated.value.credential)).rejects.toThrow();
+    await expect(service.ping(scope, rotated.value.credential)).rejects.toThrow();
     const second = await service.register(store, context, actor, input);
     await db.managedDevice.update({
       where: { id: second.id },

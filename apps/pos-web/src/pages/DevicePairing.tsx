@@ -93,6 +93,11 @@ export function DevicePairing({
         setMessage('Browser paired.');
         return;
       }
+      if (input.action === 'rotate') {
+        await post('/rotate', {});
+        setMessage('Credential rotated. Original pairing expiry retained.');
+        return;
+      }
       if (input.action === 'diagnose') {
         const printer = printers.find((p) => p.id === input.body?.printer);
         let version: string | undefined;
@@ -216,6 +221,16 @@ export function DevicePairing({
             });
           }}
         >
+          {manage && (
+            <Button
+              variant="outline"
+              type="button"
+              disabled={action.isPending}
+              onClick={() => action.mutate({ action: 'rotate' })}
+            >
+              Rotate device credential
+            </Button>
+          )}
           <select name="printer" aria-label="Diagnostic target" className="rounded border p-2">
             <option value="">Browser only</option>
             {printers

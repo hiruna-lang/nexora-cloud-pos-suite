@@ -65,15 +65,37 @@ export class DevicesController {
       user.id,
       input.code,
     );
+    this.setCredential(res, credential, 30 * 86400000);
+    return { id };
+  }
+  @Post('rotate')
+  @Header('Cache-Control', 'no-store')
+  @RequirePermissions(PERMISSIONS.PRINTER_MANAGE)
+  async rotate(
+    @Req() req: TenantScopedRequest,
+    @CurrentTenant() tenant: TenantContext,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res({ passthrough: true }) res: Response,
+    @Body(new ZodValidationPipe(branch)) input: z.infer<typeof branch>,
+  ) {
+    assertUserBranchAccess(user.branchIds, input.branchId);
+    const result = await this.devices.rotate(
+      { tenantId: tenant.tenantId, branchId: input.branchId },
+      user.id,
+      req.cookies?.[cookie],
+    );
+    this.setCredential(res, result.credential, Math.max(0, result.expiresAt - Date.now()));
+    return { rotated: true };
+  }
+  private setCredential(res: Response, credential: string, maxAge: number) {
     const env = getEnv();
     res.cookie(cookie, credential, {
       httpOnly: true,
       sameSite: 'strict',
       secure: env.COOKIE_SECURE || env.NODE_ENV === 'production' || env.NODE_ENV === 'staging',
       path: '/api/v1/printing/devices',
-      maxAge: 30 * 86400000,
+      maxAge,
     });
-    return { id };
   }
   @Post('heartbeat')
   @RequirePermissions(PERMISSIONS.PRINT_EXECUTE)

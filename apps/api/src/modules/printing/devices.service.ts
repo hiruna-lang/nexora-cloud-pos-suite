@@ -167,6 +167,33 @@ export class DevicesService {
     });
     return { credential, id };
   }
+  async rotate(scope: Scope, actorId: string, credential?: string) {
+    if (!credential) throw new ForbiddenException('Pair this browser first');
+    const next = this.crypto.generateOpaqueToken();
+    const lifetime = 30 * 86400000;
+    return this.db.$transaction(async (tx) => {
+      const where = {
+        ...scope,
+        credentialDigest: this.crypto.sha256Hex(credential),
+        revokedAt: null,
+        pairedAt: { gt: new Date(Date.now() - lifetime) },
+      };
+      const device = await tx.managedDevice.findFirst({
+        where,
+        select: { id: true, pairedAt: true },
+      });
+      if (!device?.pairedAt) throw new ForbiddenException('No active pairing for this browser');
+      const result = await tx.managedDevice.updateMany({
+        where: { ...where, id: device.id },
+        data: { credentialDigest: this.crypto.sha256Hex(next) },
+      });
+      if (!result.count) throw new ConflictException('Pairing changed during rotation');
+      await tx.deviceActivity.create({
+        data: { deviceId: device.id, actorId, action: 'CREDENTIAL_ROTATED' },
+      });
+      return { credential: next, expiresAt: device.pairedAt.getTime() + lifetime };
+    });
+  }
   async ping(scope: Scope, credential: string | undefined, bridgeVersion?: string) {
     if (!credential) throw new ForbiddenException('Pair this browser first');
     const result = await this.db.managedDevice.updateMany({

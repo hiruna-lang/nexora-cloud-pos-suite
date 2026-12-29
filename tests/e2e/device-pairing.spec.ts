@@ -17,6 +17,8 @@ test('pair a development register, verify its cookie and revoke centrally',async
  await page.getByRole('button',{name:'Pair this browser'}).click();
  await expect(page.getByText('Browser paired.')).toBeVisible();
  expect((await page.context().cookies()).some(c=>c.name==='nexora_device'&&c.httpOnly)).toBe(true);
+ await page.getByRole('button',{name:'Rotate device credential'}).click();
+ await expect(page.getByText(/Credential rotated/)).toBeVisible();
  const check=page.getByRole('button',{name:'Check paired browser'});
  await check.click();
  await expect(page.getByText(/Device authenticated/)).toBeVisible();
