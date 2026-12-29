@@ -957,12 +957,13 @@ export class RestaurantService {
       const conflict = await tx.tableReservation.findFirst({
         where: {
           tableId: table.id,
+          isWaitlisted: false,
           status: { in: ['CONFIRMED', 'SEATED'] },
           reservedFrom: { lt: to },
           reservedTo: { gt: from },
         },
       });
-      if (conflict) {
+      if (conflict && !params.input.allowWaitlist) {
         throw new ConflictException({
           code: 'RESERVATION_CONFLICT',
           message: `Table ${table.code} already has an overlapping reservation for ${conflict.guestName}`,
@@ -978,6 +979,7 @@ export class RestaurantService {
           partySize: params.input.partySize,
           reservedFrom: from,
           reservedTo: to,
+          isWaitlisted: Boolean(conflict && params.input.allowWaitlist),
           notes: params.input.notes,
           createdById: params.actorUserId,
         },
@@ -1004,6 +1006,61 @@ export class RestaurantService {
     });
 
     return serializeSafeJson(created);
+  }
+
+  // --- REST-05: Takeaway & Delivery Channel Fulfillment ---
+
+  async listChannelOrders(db: TenantPrismaClient, branchId: string) {
+    const orders = await db.restaurantOrder.findMany({
+      where: {
+        branchId,
+        orderType: { in: ['TAKEAWAY', 'DELIVERY'] },
+      },
+      include: {
+        items: true,
+        waiter: { select: { fullName: true } },
+      },
+      orderBy: { openedAt: 'desc' },
+      take: 100,
+    });
+    return serializeSafeJson(orders);
+  }
+
+  async updateOrderFulfillment(params: {
+    db: TenantPrismaClient;
+    orderId: string;
+    fulfillmentStatus: 'RECEIVED' | 'PACKING' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'PICKED_UP';
+    deliveryAddress?: string;
+    customerContact?: string;
+    actorUserId: string;
+  }) {
+    const existing = await params.db.restaurantOrder.findUnique({ where: { id: params.orderId } });
+    if (!existing) {
+      throw new NotFoundException({ code: 'ORDER_NOT_FOUND', message: 'Restaurant order not found' });
+    }
+    const updated = await params.db.restaurantOrder.update({
+      where: { id: existing.id },
+      data: {
+        fulfillmentStatus: params.fulfillmentStatus,
+        deliveryAddress: params.deliveryAddress ?? existing.deliveryAddress,
+        customerContact: params.customerContact ?? existing.customerContact,
+        version: { increment: 1 },
+      },
+    });
+    await params.db.auditEvent.create({
+      data: {
+        actorUserId: params.actorUserId,
+        action: 'RESTAURANT.FULFILLMENT_UPDATED',
+        entityType: 'RestaurantOrder',
+        entityId: updated.id,
+        metadata: {
+          orderNumber: updated.orderNumber,
+          orderType: updated.orderType,
+          fulfillmentStatus: params.fulfillmentStatus,
+        },
+      },
+    });
+    return serializeSafeJson(updated);
   }
 
   async updateReservationStatus(params: {

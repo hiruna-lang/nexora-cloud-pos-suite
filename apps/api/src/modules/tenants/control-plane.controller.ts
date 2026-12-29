@@ -4,10 +4,12 @@ import { PERMISSIONS } from '@nexora/permissions';
 import type { AuthenticatedUser } from '@nexora/types';
 import {
   approveSupportAccessGrantSchema,
+  clientLifecycleTransitionSchema,
   convertTrialToClientSchema,
   createAdminUserSchema,
   createClientSchema,
   createContractSchema,
+  createGovernanceRequestSchema,
   createNexoraInvoiceSchema,
   createPrivateTrialSchema,
   createSoftwareReleaseSchema,
@@ -15,6 +17,7 @@ import {
   createSupportTicketSchema,
   extendDemoSchema,
   paginationQuerySchema,
+  publishClientConfigRevisionSchema,
   recordBackupJobSchema,
   recordNexoraPaymentSchema,
   requestSupportAccessGrantSchema,
@@ -22,17 +25,21 @@ import {
   updateProductEditionSchema,
   updateSupportTicketSchema,
   upsertServerNodeSchema,
+  validateModuleCombinationSchema,
   type ApproveSupportAccessGrantInput,
+  type ClientLifecycleTransitionInput,
   type ConvertTrialToClientInput,
   type CreateAdminUserInput,
   type CreateClientInput,
   type CreateContractInput,
+  type CreateGovernanceRequestInput,
   type CreateNexoraInvoiceInput,
   type CreatePrivateTrialInput,
   type CreateSoftwareReleaseInput,
   type CreateSubscriptionInput,
   type CreateSupportTicketInput,
   type ExtendDemoInput,
+  type PublishClientConfigRevisionInput,
   type RecordBackupJobInput,
   type RecordNexoraPaymentInput,
   type RequestSupportAccessGrantInput,
@@ -40,6 +47,7 @@ import {
   type UpdateProductEditionInput,
   type UpdateSupportTicketInput,
   type UpsertServerNodeInput,
+  type ValidateModuleCombinationInput,
 } from '@nexora/validation';
 import { z } from 'zod';
 import {
@@ -409,10 +417,137 @@ export class ControlPlaneController {
   @Get('audit-logs')
   @RequirePermissions(PERMISSIONS.CONTROL_AUDIT_READ)
   auditLogs(
+    @Query('entityType') entityType?: string,
     @Query(new ZodValidationPipe(paginationQuerySchema))
-    pagination?: { page: number; pageSize: number },
+    pagination?: { page: number; pageSize: number; search?: string },
   ) {
-    return this.service.listAuditLogs(pagination?.page ?? 1, pagination?.pageSize ?? 50);
+    return this.service.listAuditLogs(
+      pagination?.page ?? 1,
+      pagination?.pageSize ?? 50,
+      pagination?.search,
+      entityType,
+    );
+  }
+
+  @Post('clients/:clientId/lifecycle')
+  @RequirePermissions(PERMISSIONS.CONTROL_CLIENTS_MANAGE)
+  transitionLifecycle(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('clientId') clientId: string,
+    @Body(new ZodValidationPipe(clientLifecycleTransitionSchema)) body: ClientLifecycleTransitionInput,
+  ) {
+    return this.service.transitionClientLifecycle({ clientId, input: body, adminUserId: admin.id });
+  }
+
+  @Get('module-registry')
+  @RequirePermissions(PERMISSIONS.CONTROL_DASHBOARD_READ)
+  moduleRegistry() {
+    return this.service.getModuleRegistry();
+  }
+
+  @Post('module-registry/validate')
+  @RequirePermissions(PERMISSIONS.CONTROL_PRODUCTS_MANAGE)
+  validateModules(
+    @Body(new ZodValidationPipe(validateModuleCombinationSchema))
+    body: ValidateModuleCombinationInput,
+  ) {
+    return this.service.validateModules(body);
+  }
+
+  @Get('clients/:clientId/config')
+  @RequirePermissions(PERMISSIONS.CONTROL_CLIENTS_MANAGE)
+  getClientConfig(@Param('clientId') clientId: string) {
+    return this.service.getClientConfiguration(clientId);
+  }
+
+  @Post('clients/:clientId/config/preview')
+  @RequirePermissions(PERMISSIONS.CONTROL_CLIENTS_MANAGE)
+  previewClientConfig(
+    @Param('clientId') clientId: string,
+    @Body(new ZodValidationPipe(publishClientConfigRevisionSchema))
+    body: PublishClientConfigRevisionInput,
+  ) {
+    return this.service.previewClientConfiguration(clientId, body);
+  }
+
+  @Post('clients/:clientId/config/revisions')
+  @RequirePermissions(PERMISSIONS.CONTROL_CLIENTS_MANAGE)
+  publishClientConfig(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('clientId') clientId: string,
+    @Body(new ZodValidationPipe(publishClientConfigRevisionSchema))
+    body: PublishClientConfigRevisionInput,
+  ) {
+    return this.service.publishClientConfigRevision({
+      clientId,
+      input: body,
+      adminUserId: admin.id,
+    });
+  }
+
+  @Post('clients/:clientId/config/rollback/:revision')
+  @RequirePermissions(PERMISSIONS.CONTROL_CLIENTS_MANAGE)
+  rollbackClientConfig(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('clientId') clientId: string,
+    @Param('revision') revision: string,
+  ) {
+    return this.service.rollbackClientConfigRevision({
+      clientId,
+      targetRevision: Number(revision),
+      adminUserId: admin.id,
+    });
+  }
+
+  @Get('readiness-gate')
+  @RequirePermissions(PERMISSIONS.CONTROL_DASHBOARD_READ)
+  readinessGate() {
+    return this.service.getReadinessGateSummary();
+  }
+
+  @Get('admin-sessions')
+  @RequirePermissions(PERMISSIONS.CONTROL_AUDIT_READ)
+  adminSessions() {
+    return this.service.listAdminSessions();
+  }
+
+  @Post('admin-sessions/:sessionId/revoke')
+  @RequirePermissions(PERMISSIONS.CONTROL_CLIENTS_MANAGE)
+  revokeAdminSession(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('sessionId') sessionId: string,
+  ) {
+    return this.service.revokeAdminSession(sessionId, admin.id);
+  }
+
+  @Get('governance-requests')
+  @RequirePermissions(PERMISSIONS.CONTROL_AUDIT_READ)
+  governanceRequests() {
+    return this.service.listGovernanceRequests();
+  }
+
+  @Post('governance-requests')
+  @RequirePermissions(PERMISSIONS.CONTROL_CLIENTS_MANAGE)
+  createGovernanceRequest(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Body(new ZodValidationPipe(createGovernanceRequestSchema)) body: CreateGovernanceRequestInput,
+  ) {
+    return this.service.createGovernanceRequest({ input: body, adminUserId: admin.id });
+  }
+
+  @Patch('governance-requests/:requestId/decision')
+  @RequirePermissions(PERMISSIONS.CONTROL_CLIENTS_MANAGE)
+  decideGovernanceRequest(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('requestId') requestId: string,
+    @Body(new ZodValidationPipe(z.object({ decision: z.enum(['APPROVED', 'REJECTED']) }).strict()))
+    body: { decision: 'APPROVED' | 'REJECTED' },
+  ) {
+    return this.service.approveGovernanceRequest({
+      requestId,
+      decision: body.decision,
+      adminUserId: admin.id,
+    });
   }
 
   @Post('demos')

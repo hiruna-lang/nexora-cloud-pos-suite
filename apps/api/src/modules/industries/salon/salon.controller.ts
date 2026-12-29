@@ -4,11 +4,13 @@ import { PERMISSIONS } from '@nexora/permissions';
 import type { AuthenticatedUser, TenantContext } from '@nexora/types';
 import {
   completeSalonAppointmentSchema,
+  createRecurringSalonAppointmentSchema,
   createSalonAppointmentSchema,
   createSalonPackageSchema,
   createSalonResourceSchema,
   upsertSalonServiceSchema,
   type CompleteSalonAppointmentInput,
+  type CreateRecurringSalonAppointmentInput,
   type CreateSalonAppointmentInput,
   type CreateSalonPackageInput,
   type CreateSalonResourceInput,
@@ -37,6 +39,12 @@ const appointmentStatusBody = z
 @RequireModules('salon.appointments')
 export class SalonController {
   constructor(private readonly salonService: SalonService) {}
+
+  @Get('services')
+  @RequirePermissions(PERMISSIONS.PRODUCT_READ)
+  listServices(@Req() req: TenantScopedRequest) {
+    return this.salonService.listSalonServices(req.tenantDb!);
+  }
 
   @Post('services')
   @RequirePermissions(PERMISSIONS.PRODUCT_WRITE)
@@ -148,6 +156,34 @@ export class SalonController {
   @RequirePermissions(PERMISSIONS.SALON_APPOINTMENT_MANAGE)
   redeemPackage(@Req() req: TenantScopedRequest, @Param('packageId') packageId: string) {
     return this.salonService.redeemPackageSession(req.tenantDb!, packageId);
+  }
+
+  @Post('appointments/recurring')
+  @RequirePermissions(PERMISSIONS.SALON_APPOINTMENT_MANAGE)
+  bookRecurring(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(createRecurringSalonAppointmentSchema))
+    body: CreateRecurringSalonAppointmentInput,
+  ) {
+    assertUserBranchAccess(user.branchIds, body.branchId);
+    return this.salonService.bookRecurringSeries({
+      db: req.tenantDb!,
+      input: body,
+      actorUserId: user.id,
+    });
+  }
+
+  @Get('reports/commissions')
+  @RequirePermissions(PERMISSIONS.COMMISSION_READ)
+  getStaffCommissions(@Req() req: TenantScopedRequest) {
+    return this.salonService.getStaffCommissionsStatement(req.tenantDb!);
+  }
+
+  @Get('clients/:customerId/visits')
+  @RequirePermissions(PERMISSIONS.CUSTOMER_READ)
+  getClientVisits(@Req() req: TenantScopedRequest, @Param('customerId') customerId: string) {
+    return this.salonService.getClientVisitHistory(req.tenantDb!, customerId);
   }
 
   @Get('reports/analytics')

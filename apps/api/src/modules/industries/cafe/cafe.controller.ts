@@ -36,6 +36,18 @@ export class CafeController {
     return this.cafeService.listQueue(req.tenantDb!, branchId, all !== 'true');
   }
 
+  @Get('queue/public-display')
+  @RequirePermissions(PERMISSIONS.BRANCH_READ)
+  publicDisplay(@Req() req: TenantScopedRequest, @Query('branchId') branchId?: string) {
+    return this.cafeService.getPublicCollectionDisplay(req.tenantDb!, branchId);
+  }
+
+  @Get('menu/availability')
+  @RequirePermissions(PERMISSIONS.PRODUCT_READ)
+  menuAvailability(@Req() req: TenantScopedRequest) {
+    return this.cafeService.listMenuAvailability(req.tenantDb!);
+  }
+
   @Post('queue')
   @RequirePermissions(PERMISSIONS.POS_SELL)
   createQueueOrder(

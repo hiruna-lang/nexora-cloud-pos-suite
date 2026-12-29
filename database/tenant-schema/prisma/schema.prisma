@@ -1001,6 +1001,9 @@ model RestaurantOrder {
   serviceChargeBps  Int                   @default(0)
   tipMinor          BigInt                @default(0)
   notes             String?
+  fulfillmentStatus String?
+  deliveryAddress   String?
+  customerContact   String?
   mergedIntoOrderId String?
   approvedById      String?
   version           Int                   @default(1)
@@ -1208,6 +1211,7 @@ model TableReservation {
   reservedFrom DateTime
   reservedTo   DateTime
   status       ReservationStatus @default(CONFIRMED)
+  isWaitlisted Boolean           @default(false)
   notes        String?
   createdById  String
   createdAt    DateTime          @default(now())
@@ -2316,6 +2320,8 @@ model SalonAppointment {
   startsAt                DateTime
   endsAt                  DateTime
   isWalkIn                Boolean                @default(false)
+  recurrenceGroupId       String?
+  recurrenceRule          String?
   status                  SalonAppointmentStatus @default(BOOKED)
   depositMinor            BigInt                 @default(0)
   tipMinor                BigInt                 @default(0)
@@ -2517,4 +2523,102 @@ model DispensingRecord {
   @@index([prescriptionId])
   @@index([batchId])
   @@map("dispensing_records")
+}
+
+// ============================================================================
+// HIRUNA POS-05, POS-06, POS-08, POS-09 — POLICY RULES, APPROVALS, CUSTOM FIELDS & OFFLINE SYNC
+// ============================================================================
+
+model TenantPolicyRule {
+  id                             String   @id @default(uuid())
+  version                        Int      @unique
+  maxCashierDiscountBps          Int      @default(1500)
+  maxCreditLimitMinor            BigInt   @default(5000000)
+  returnWindowDays               Int      @default(14)
+  allowNegativeStock             Boolean  @default(false)
+  expenseApprovalThresholdMinor  BigInt   @default(2500000)
+  purchaseApprovalThresholdMinor BigInt   @default(10000000)
+  offlineCashEnabled             Boolean  @default(true)
+  offlineMaxTxAmountMinor        BigInt   @default(2500000)
+  offlineMaxPendingCount         Int      @default(50)
+  updatedById                    String
+  createdAt                      DateTime @default(now())
+
+  @@map("tenant_policy_rules")
+}
+
+model ApprovalRequest {
+  id            String    @id @default(uuid())
+  branchId      String
+  requestType   String    // DISCOUNT_OVERRIDE, CREDIT_LIMIT, RETURN_WINDOW, EXPENSE, PURCHASE_ORDER, NEGATIVE_STOCK
+  entityType    String
+  entityId      String?
+  summary       String
+  amountMinor   BigInt    @default(0)
+  policyVersion Int       @default(1)
+  status        String    @default("PENDING") // PENDING, APPROVED, REJECTED
+  requestedById String
+  reviewedById  String?
+  reviewNotes   String?
+  reviewedAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([branchId, status, createdAt])
+  @@map("approval_requests")
+}
+
+model CustomFieldDefinition {
+  id           String   @id @default(uuid())
+  entityType   String   // CUSTOMER, PRODUCT, SALE, RESERVATION, APPOINTMENT
+  fieldKey     String
+  label        String
+  fieldType    String   // TEXT, NUMBER, BOOLEAN, SELECT
+  options      String[]
+  isRequired   Boolean  @default(false)
+  isVisible    Boolean  @default(true)
+  isReportable Boolean  @default(false)
+  isActive     Boolean  @default(true)
+  createdById  String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([entityType, fieldKey])
+  @@index([entityType, isActive])
+  @@map("custom_field_definitions")
+}
+
+model OfflineSyncRecord {
+  id                String    @id @default(uuid())
+  clientQueueId     String    @unique
+  idempotencyKey    String    @unique
+  deviceId          String
+  terminalId        String
+  branchId          String
+  warehouseId       String
+  registerShiftId   String
+  payloadJson       Json
+  totalMinor        BigInt    @default(0)
+  status            String    @default("SYNCED") // SYNCED, CONFLICT, REJECTED, DISCARDED
+  syncedSaleId      String?
+  conflictReason    String?
+  recordedOfflineAt DateTime
+  syncedAt          DateTime?
+  resolvedById      String?
+  createdAt         DateTime  @default(now())
+
+  @@index([branchId, status, createdAt])
+  @@index([deviceId, status])
+  @@map("offline_sync_records")
+}
+
+model TenantDataExportRequest {
+  id            String   @id @default(uuid())
+  scope         String   // AUDIT_LOGS, CONFIG_HISTORY, CUSTOMERS_REDACTED, SALES_SUMMARY
+  status        String   @default("COMPLETED")
+  rowCount      Int      @default(0)
+  requestedById String
+  createdAt     DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("tenant_data_export_requests")
 }

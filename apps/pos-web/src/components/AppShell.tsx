@@ -33,6 +33,7 @@ import {
   UtensilsCrossed,
   Wallet,
   Warehouse,
+  WifiOff,
   Wrench,
 } from 'lucide-react';
 import { NavLink, Outlet } from 'react-router-dom';
@@ -74,6 +75,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   Scissors,
   Pill,
   Stethoscope,
+  WifiOff,
 };
 
 export function AppShell(): React.JSX.Element {

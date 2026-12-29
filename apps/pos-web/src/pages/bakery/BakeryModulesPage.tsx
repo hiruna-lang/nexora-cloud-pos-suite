@@ -68,6 +68,64 @@ export function BakeryProductionPage(): React.JSX.Element {
     enabled: Boolean(activeBranch?.id),
   });
 
+  const leftoversQuery = useQuery({
+    queryKey: ['bakery-leftovers', activeWarehouseId],
+    queryFn: () =>
+      apiFetch<
+        Array<{
+          id: string;
+          batchNumber: string;
+          variantName: string;
+          quantityOnHand: number;
+          expiryDate: string | null;
+          isExpired: boolean;
+          hoursToExpiry: number | null;
+        }>
+      >(`/bakery/leftovers?warehouseId=${activeWarehouseId ?? ''}`),
+    enabled: Boolean(activeWarehouseId),
+  });
+
+  const [planResult, setPlanResult] = React.useState<{
+    allIngredientsAvailable: boolean;
+    requirements: Array<{
+      ingredientVariantId: string;
+      name: string;
+      requiredQty: number;
+      availableQty: number;
+      shortageQty: number;
+      feasible: boolean;
+    }>;
+  } | null>(null);
+
+  const planMutation = useMutation({
+    mutationFn: () =>
+      apiFetch<{
+        allIngredientsAvailable: boolean;
+        requirements: Array<{
+          ingredientVariantId: string;
+          name: string;
+          requiredQty: number;
+          availableQty: number;
+          shortageQty: number;
+          feasible: boolean;
+        }>;
+      }>('/bakery/planner/calculate', {
+        method: 'POST',
+        body: JSON.stringify({
+          warehouseId: activeWarehouseId,
+          targets: [
+            {
+              finishedVariantId:
+                form.finishedVariantId || productsQuery.data?.items[0]?.variants[0]?.id,
+              plannedQtyDecimal: form.plannedQtyDecimal.trim() || '10',
+            },
+          ],
+        }),
+      }),
+    onSuccess: (res) => setPlanResult(res),
+    onError: (e) => setFeedback({ tone: 'danger', text: e instanceof Error ? e.message : 'Plan failed' }),
+  });
+
   const productsQuery = useQuery({
     queryKey: ['bakery-variants'],
     queryFn: () =>
@@ -199,6 +257,86 @@ export function BakeryProductionPage(): React.JSX.Element {
           </table>
         </CardContent>
       </Card>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
+            <CardTitle>BAK-01 — BOM Production Planner (Non-Deducting Check)</CardTitle>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={planMutation.isPending}
+              onClick={() => planMutation.mutate()}
+            >
+              Calculate Ingredients
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-2 text-xs">
+            {planResult ? (
+              <>
+                <Alert tone={planResult.allIngredientsAvailable ? 'success' : 'warning'}>
+                  {planResult.allIngredientsAvailable
+                    ? 'All BOM ingredients are in stock for planned batch.'
+                    : 'Ingredient shortage detected before baking.'}
+                </Alert>
+                {planResult.requirements.map((r) => (
+                  <div
+                    key={r.ingredientVariantId}
+                    className="flex items-center justify-between border-b border-slate-100 py-1"
+                  >
+                    <span className="font-medium">{r.name}</span>
+                    <span className="tabular-nums">
+                      Req {r.requiredQty} / Avail {r.availableQty}
+                      {r.shortageQty > 0 ? ` (Short ${r.shortageQty})` : ''}
+                    </span>
+                  </div>
+                ))}
+              </>
+            ) : (
+              <div className="text-slate-500">
+                Click Calculate Ingredients to check warehouse raw material readiness against BOM
+                recipes without triggering premature stock deductions.
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>BAK-04 — Outlet / Leftover &amp; Shelf-Life Batch Trace ({leftoversQuery.data?.length ?? 0})</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0 overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 border-y border-slate-200 text-slate-600">
+                <tr>
+                  <th className="px-3 py-2 text-left">Batch #</th>
+                  <th className="px-3 py-2 text-left">Item</th>
+                  <th className="px-3 py-2 text-right">On Hand</th>
+                  <th className="px-3 py-2 text-left">Expiry Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {(leftoversQuery.data ?? []).slice(0, 10).map((l) => (
+                  <tr key={l.id}>
+                    <td className="px-3 py-2 font-mono">{l.batchNumber}</td>
+                    <td className="px-3 py-2 font-medium">{l.variantName}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{l.quantityOnHand}</td>
+                    <td className="px-3 py-2">
+                      <Badge tone={l.isExpired ? 'danger' : 'warning'}>
+                        {l.isExpired
+                          ? 'EXPIRED'
+                          : l.hoursToExpiry !== null
+                            ? `${l.hoursToExpiry}h left`
+                            : 'Active'}
+                      </Badge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+      </div>
 
       <Modal open={batchModal} onClose={() => setBatchModal(false)} title="Execute BOM Production Batch">
         <div className="space-y-3">

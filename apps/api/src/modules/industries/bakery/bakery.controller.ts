@@ -3,9 +3,11 @@ import { ApiTags } from '@nestjs/swagger';
 import { PERMISSIONS } from '@nexora/permissions';
 import type { AuthenticatedUser } from '@nexora/types';
 import {
+  bakeryPlanRequestSchema,
   createCustomCakeOrderSchema,
   executeProductionBatchSchema,
   updateCustomCakeOrderSchema,
+  type BakeryPlanRequestInput,
   type CreateCustomCakeOrderInput,
   type ExecuteProductionBatchInput,
   type UpdateCustomCakeOrderInput,
@@ -89,6 +91,21 @@ export class BakeryController {
       input: body,
       actorUserId: user.id,
     });
+  }
+
+  @Post('planner/calculate')
+  @RequirePermissions(PERMISSIONS.BAKERY_PRODUCTION_MANAGE)
+  planProduction(
+    @Req() req: TenantScopedRequest,
+    @Body(new ZodValidationPipe(bakeryPlanRequestSchema)) body: BakeryPlanRequestInput,
+  ) {
+    return this.bakeryService.planProductionRequirements(req.tenantDb!, body);
+  }
+
+  @Get('leftovers')
+  @RequirePermissions(PERMISSIONS.INVENTORY_READ)
+  listLeftovers(@Req() req: TenantScopedRequest, @Query('warehouseId') warehouseId?: string) {
+    return this.bakeryService.listLeftoverAndExpiringStock(req.tenantDb!, warehouseId);
   }
 
   @Get('reports/summary')

@@ -322,6 +322,7 @@ export const createReservationSchema = z
     partySize: z.number().int().min(1).max(50),
     reservedFrom: z.string().datetime(),
     reservedTo: z.string().datetime(),
+    allowWaitlist: z.boolean().optional(),
     notes: z.string().trim().max(400).optional(),
   })
   .strict();
@@ -519,6 +520,7 @@ export const adminResetPasswordSchema = z
 // --- Control Plane & Demo Portal ---
 export const createClientSchema = z
   .object({
+    idempotencyKey: z.string().trim().min(8).max(128).optional(),
     businessName: z.string().trim().min(2).max(160),
     businessCategory: z.string().trim().min(2).max(100),
     registrationNumber: z.string().trim().max(64).optional(),
@@ -596,6 +598,7 @@ export const updateClientOnboardingSchema = z
     userLimit: z.number().int().min(1).max(1000).optional(),
     softwareVersion: z.string().trim().regex(/^\d+\.\d+\.\d+$/).optional(),
     hardwareNotes: z.string().trim().max(400).optional(),
+    onboardingDraftJson: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 
@@ -1633,6 +1636,237 @@ export const dispenseMedicineSchema = z
   })
   .strict();
 
+// --- HIRUNA ALLOCATION: SA-02..08, POS-01..09, SERVICE & SANDBOX CONTRACTS ---
+export const clientLifecycleTransitionSchema = z
+  .object({
+    targetStatus: z.enum(['DEVELOPMENT', 'TESTING', 'ACTIVE', 'SUSPENDED', 'CANCELLED']),
+    reason: z.string().trim().min(5).max(400),
+  })
+  .strict();
+
+export const validateModuleCombinationSchema = z
+  .object({
+    editionCode: z.enum(PRODUCT_EDITION_CODES),
+    environment: z.enum(['PRODUCTION', 'DEMO', 'HEALTHCARE']),
+    modules: z.array(z.string().trim().min(3).max(80)).min(1),
+  })
+  .strict();
+
+export const publishClientConfigRevisionSchema = z
+  .object({
+    enabledModules: z.array(z.string().trim().min(3).max(80)).min(1),
+    branchLimit: z.number().int().min(1).max(200),
+    terminalLimit: z.number().int().min(1).max(500),
+    userLimit: z.number().int().min(1).max(1000),
+    brandingJson: z.record(z.string(), z.unknown()).default({}),
+    branchDefaultsJson: z.record(z.string(), z.unknown()).default({}),
+    customFieldsJson: z
+      .array(
+        z
+          .object({
+            entityType: z.enum(['CUSTOMER', 'PRODUCT', 'SALE', 'RESERVATION', 'APPOINTMENT']),
+            fieldKey: z.string().trim().regex(/^[a-z][a-z0-9_]{1,40}$/),
+            label: z.string().trim().min(2).max(80),
+            fieldType: z.enum(['TEXT', 'NUMBER', 'BOOLEAN', 'SELECT']),
+            isRequired: z.boolean().default(false),
+            isVisible: z.boolean().default(true),
+          })
+          .strict(),
+      )
+      .default([]),
+    changeSummary: z.string().trim().min(4).max(300),
+  })
+  .strict();
+
+export const createGovernanceRequestSchema = z
+  .object({
+    clientId: uuidSchema,
+    requestType: z.enum(['DATA_EXPORT', 'RETENTION_POLICY', 'OFFBOARDING']),
+    reason: z.string().trim().min(5).max(400),
+    retentionDays: z.number().int().min(30).max(3650).optional(),
+  })
+  .strict();
+
+export const createBranchSchema = z
+  .object({
+    code: z.string().trim().min(2).max(24),
+    name: z.string().trim().min(2).max(140),
+    address: z.string().trim().min(3).max(400),
+    phone: sriLankaPhoneSchema,
+    operatingHours: z.string().trim().max(160).optional(),
+  })
+  .strict();
+
+export const createTerminalSchema = z
+  .object({
+    code: z.string().trim().min(2).max(24),
+    name: z.string().trim().min(2).max(100),
+    deviceIdentifier: z.string().trim().max(120).optional(),
+  })
+  .strict();
+
+export const updatePolicyRulesSchema = z
+  .object({
+    maxCashierDiscountBps: z.number().int().min(0).max(5000),
+    maxCreditLimitMinor: nonNegativeMinorSchema,
+    returnWindowDays: z.number().int().min(0).max(365),
+    allowNegativeStock: z.boolean(),
+    expenseApprovalThresholdMinor: nonNegativeMinorSchema,
+    purchaseApprovalThresholdMinor: nonNegativeMinorSchema,
+    offlineCashEnabled: z.boolean(),
+    offlineMaxTxAmountMinor: nonNegativeMinorSchema,
+    offlineMaxPendingCount: z.number().int().min(1).max(200),
+  })
+  .strict();
+
+export const createApprovalRequestSchema = z
+  .object({
+    branchId: uuidSchema,
+    requestType: z.enum([
+      'DISCOUNT_OVERRIDE',
+      'CREDIT_LIMIT',
+      'RETURN_WINDOW',
+      'EXPENSE',
+      'PURCHASE_ORDER',
+      'NEGATIVE_STOCK',
+    ]),
+    entityType: z.string().trim().min(2).max(60),
+    entityId: z.string().trim().max(80).optional(),
+    summary: z.string().trim().min(4).max(300),
+    amountMinor: nonNegativeMinorSchema.default(0),
+  })
+  .strict();
+
+export const reviewApprovalRequestSchema = z
+  .object({
+    decision: z.enum(['APPROVED', 'REJECTED']),
+    reviewNotes: z.string().trim().min(3).max(300),
+  })
+  .strict();
+
+export const upsertCustomFieldSchema = z
+  .object({
+    entityType: z.enum(['CUSTOMER', 'PRODUCT', 'SALE', 'RESERVATION', 'APPOINTMENT']),
+    fieldKey: z
+      .string()
+      .trim()
+      .regex(/^[a-z][a-z0-9_]{1,40}$/, 'Key must be lowercase snake_case (2-41 chars)'),
+    label: z.string().trim().min(2).max(80),
+    fieldType: z.enum(['TEXT', 'NUMBER', 'BOOLEAN', 'SELECT']),
+    options: z.array(z.string().trim().min(1).max(60)).max(25).default([]),
+    isRequired: z.boolean().default(false),
+    isVisible: z.boolean().default(true),
+    isReportable: z.boolean().default(false),
+    isActive: z.boolean().default(true),
+  })
+  .strict();
+
+export const replayOfflineSyncSchema = z
+  .object({
+    deviceId: z.string().trim().min(4).max(120),
+    transactions: z
+      .array(
+        z
+          .object({
+            clientQueueId: z.string().trim().min(8).max(128),
+            idempotencyKey: z.string().trim().min(8).max(128),
+            branchId: uuidSchema,
+            warehouseId: uuidSchema,
+            terminalId: uuidSchema,
+            registerShiftId: uuidSchema,
+            customerId: uuidSchema.optional(),
+            recordedOfflineAt: z.string().datetime(),
+            paymentMethod: z.enum([
+              'CASH',
+              'CARD',
+              'BANK_TRANSFER',
+              'LANKA_QR',
+              'CREDIT',
+              'CHEQUE',
+              'GIFT_VOUCHER',
+              'STORE_CREDIT',
+            ]),
+            tenderedMinor: nonNegativeMinorSchema,
+            notes: z.string().trim().max(300).optional(),
+            lines: z
+              .array(
+                z
+                  .object({
+                    variantId: uuidSchema,
+                    quantityDecimal: positiveDecimalStringSchema,
+                  })
+                  .strict(),
+              )
+              .min(1),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(50),
+  })
+  .strict();
+
+export const createAuditExportSchema = z
+  .object({
+    scope: z.enum(['AUDIT_LOGS', 'CONFIG_HISTORY', 'CUSTOMERS_REDACTED', 'SALES_SUMMARY']),
+  })
+  .strict();
+
+export const updateRestaurantFulfillmentSchema = z
+  .object({
+    fulfillmentStatus: z.enum([
+      'RECEIVED',
+      'PACKING',
+      'OUT_FOR_DELIVERY',
+      'DELIVERED',
+      'PICKED_UP',
+    ]),
+    deliveryAddress: z.string().trim().max(300).optional(),
+    customerContact: z.string().trim().max(40).optional(),
+  })
+  .strict();
+
+export const bakeryPlanRequestSchema = z
+  .object({
+    warehouseId: uuidSchema,
+    targets: z
+      .array(
+        z
+          .object({
+            finishedVariantId: uuidSchema,
+            plannedQtyDecimal: positiveDecimalStringSchema,
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(30),
+  })
+  .strict();
+
+export const createRecurringSalonAppointmentSchema = z
+  .object({
+    branchId: uuidSchema,
+    customerId: uuidSchema,
+    resourceId: uuidSchema.optional(),
+    staffUserIds: z.array(uuidSchema).min(1).max(5),
+    serviceVariantIds: z.array(uuidSchema).min(1).max(10),
+    firstStartsAt: z.string().datetime(),
+    durationMinutes: z.number().int().min(15).max(360).default(45),
+    intervalDays: z.number().int().min(1).max(90).default(7),
+    occurrences: z.number().int().min(2).max(12).default(4),
+    depositMinor: nonNegativeMinorSchema.default(0),
+    notes: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+export const updateMedicineBatchStatusSchema = z
+  .object({
+    isQuarantined: z.boolean().optional(),
+    isRecalled: z.boolean().optional(),
+    reason: z.string().trim().min(4).max(300),
+  })
+  .strict();
+
 export type LoginInput = z.infer<typeof loginSchema>;
 export type CreateProductInput = z.infer<typeof createProductSchema>;
 export type ReceiveGrnInput = z.infer<typeof receiveGrnSchema>;
@@ -1748,3 +1982,19 @@ export type CreateClinicalEncounterInput = z.infer<typeof createClinicalEncounte
 export type AmendClinicalEncounterInput = z.infer<typeof amendClinicalEncounterSchema>;
 export type CreatePrescriptionInput = z.infer<typeof createPrescriptionSchema>;
 export type DispenseMedicineInput = z.infer<typeof dispenseMedicineSchema>;
+export type ClientLifecycleTransitionInput = z.infer<typeof clientLifecycleTransitionSchema>;
+export type ValidateModuleCombinationInput = z.infer<typeof validateModuleCombinationSchema>;
+export type PublishClientConfigRevisionInput = z.infer<typeof publishClientConfigRevisionSchema>;
+export type CreateGovernanceRequestInput = z.infer<typeof createGovernanceRequestSchema>;
+export type CreateBranchInput = z.infer<typeof createBranchSchema>;
+export type CreateTerminalInput = z.infer<typeof createTerminalSchema>;
+export type UpdatePolicyRulesInput = z.infer<typeof updatePolicyRulesSchema>;
+export type CreateApprovalRequestInput = z.infer<typeof createApprovalRequestSchema>;
+export type ReviewApprovalRequestInput = z.infer<typeof reviewApprovalRequestSchema>;
+export type UpsertCustomFieldInput = z.infer<typeof upsertCustomFieldSchema>;
+export type ReplayOfflineSyncInput = z.infer<typeof replayOfflineSyncSchema>;
+export type CreateAuditExportInput = z.infer<typeof createAuditExportSchema>;
+export type UpdateRestaurantFulfillmentInput = z.infer<typeof updateRestaurantFulfillmentSchema>;
+export type BakeryPlanRequestInput = z.infer<typeof bakeryPlanRequestSchema>;
+export type CreateRecurringSalonAppointmentInput = z.infer<typeof createRecurringSalonAppointmentSchema>;
+export type UpdateMedicineBatchStatusInput = z.infer<typeof updateMedicineBatchStatusSchema>;

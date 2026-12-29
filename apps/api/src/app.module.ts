@@ -27,6 +27,7 @@ import { SalonModule } from './modules/industries/salon/salon.module';
 import { SupermarketModule } from './modules/industries/supermarket/supermarket.module';
 import { TradeModule } from './modules/industries/trade/trade.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
+import { OfflineSyncModule } from './modules/offline-sync/offline-sync.module';
 import { PrintingModule } from './modules/printing/printing.module';
 import { ProductsModule } from './modules/products/products.module';
 import { PurchasingModule } from './modules/purchasing/purchasing.module';
@@ -58,6 +59,7 @@ const env = getEnv();
     ExpensesModule,
     ShiftsModule,
     SalesModule,
+    OfflineSyncModule,
     ReturnsModule,
     ReportsModule,
     PrintingModule,
