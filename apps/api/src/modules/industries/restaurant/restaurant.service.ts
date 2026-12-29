@@ -28,7 +28,9 @@ import type {
   UpdateReservationStatusInput,
 } from '@nexora/validation';
 import { CryptoService } from '../../../common/crypto/crypto.service';
+import { verifyApprover } from '../../../common/crypto/verify-approver';
 import { serializeSafeJson } from '../../../common/filters/global-exception.filter';
+import { applyScheduledPrices } from '../../../common/pricing/scheduled-price';
 import { IdempotencyService } from '../../../common/idempotency/idempotency.service';
 import { InventoryService } from '../../inventory/inventory.service';
 import { RestaurantKdsGateway } from './restaurant-kds.gateway';
@@ -78,10 +80,14 @@ export class RestaurantService {
   }) {
     const settings = await params.db.tenantSettings.findFirst();
     const variantIds = Array.from(new Set(params.input.items.map((i) => i.variantId)));
-    const variants = await params.db.productVariant.findMany({
-      where: { id: { in: variantIds }, isActive: true },
-      include: { product: true },
-    });
+    const variants = await applyScheduledPrices(
+      params.db,
+      { branchId: params.input.branchId },
+      await params.db.productVariant.findMany({
+        where: { id: { in: variantIds }, isActive: true },
+        include: { product: true },
+      }),
+    );
     const variantMap = new Map(variants.map((v) => [v.id, v]));
 
     const modifierIds = Array.from(new Set(params.input.items.flatMap((i) => i.modifierIds)));
@@ -220,10 +226,14 @@ export class RestaurantService {
     }
 
     const variantIds = Array.from(new Set(params.input.items.map((i) => i.variantId)));
-    const variants = await params.db.productVariant.findMany({
-      where: { id: { in: variantIds }, isActive: true },
-      include: { product: true },
-    });
+    const variants = await applyScheduledPrices(
+      params.db,
+      { branchId: order.branchId },
+      await params.db.productVariant.findMany({
+        where: { id: { in: variantIds }, isActive: true },
+        include: { product: true },
+      }),
+    );
     const variantMap = new Map(variants.map((v) => [v.id, v]));
 
     const modifierIds = Array.from(new Set(params.input.items.flatMap((i) => i.modifierIds)));
@@ -1068,52 +1078,17 @@ export class RestaurantService {
     input: ManagerApprovalInput;
     requestedByUserId: string;
   }) {
-    const manager = await params.db.user.findUnique({
-      where: { email: params.input.managerEmail.toLowerCase() },
-      include: {
-        roles: { include: { role: true } },
-        branches: true,
-      },
+    const manager = await verifyApprover({
+      db: params.db,
+      crypto: this.crypto,
+      branchId: params.branchId,
+      managerEmail: params.input.managerEmail,
+      passwordOrPin: params.input.passwordOrPin,
+      anyOfPermissions: [
+        PERMISSIONS.RESTAURANT_KOT_CANCEL_APPROVE,
+        PERMISSIONS.POS_PRICE_OVERRIDE,
+      ],
     });
-    if (!manager || !manager.isActive) {
-      throw new ForbiddenException({
-        code: 'MANAGER_APPROVAL_DENIED',
-        message: 'Invalid manager credentials',
-      });
-    }
-    const branchIds = manager.branches.map((b) => b.branchId);
-    if (!branchIds.includes(params.branchId)) {
-      throw new ForbiddenException({
-        code: 'MANAGER_BRANCH_MISMATCH',
-        message: 'Approving manager is not assigned to this branch',
-      });
-    }
-
-    const perms = manager.roles.flatMap((r) => r.role.permissions);
-    const hasApprovalAuthority =
-      hasAllPermissions(perms, [PERMISSIONS.RESTAURANT_KOT_CANCEL_APPROVE]) ||
-      hasAllPermissions(perms, [PERMISSIONS.POS_PRICE_OVERRIDE]);
-    if (!hasApprovalAuthority) {
-      throw new ForbiddenException({
-        code: 'INSUFFICIENT_APPROVAL_AUTHORITY',
-        message: 'User does not hold manager approval authority',
-      });
-    }
-
-    const passwordOk = await this.crypto.verifySecret(
-      manager.passwordHash,
-      params.input.passwordOrPin,
-    );
-    const pinOk =
-      !passwordOk && manager.cashierPinHash
-        ? await this.crypto.verifySecret(manager.cashierPinHash, params.input.passwordOrPin)
-        : false;
-    if (!passwordOk && !pinOk) {
-      throw new ForbiddenException({
-        code: 'MANAGER_APPROVAL_DENIED',
-        message: 'Invalid manager password or PIN',
-      });
-    }
 
     const audit = await params.db.auditEvent.create({
       data: {

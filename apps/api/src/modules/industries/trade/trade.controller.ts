@@ -5,6 +5,7 @@ import type { AuthenticatedUser, TenantContext } from '@nexora/types';
 import {
   createProjectAccountSchema,
   createQuotationSchema,
+  convertQuotationSchema,
   createSalesOrderSchema,
   createWarrantyRecordSchema,
   dispatchDeliveryNoteSchema,
@@ -12,7 +13,7 @@ import {
   recordChequeSchema,
   recordCustomerAdvanceSchema,
   upsertPriceTierSchema,
-  uuidSchema,
+  type ConvertQuotationInput,
   type CreateProjectAccountInput,
   type CreateQuotationInput,
   type CreateSalesOrderInput,
@@ -83,8 +84,12 @@ export class TradeController {
 
   @Get('quotations')
   @RequirePermissions(PERMISSIONS.SALES_READ)
-  listQuotations(@Req() req: TenantScopedRequest, @Query('branchId') branchId?: string) {
-    return this.tradeService.listQuotations(req.tenantDb!, branchId);
+  listQuotations(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.tradeService.listQuotations(req.tenantDb!, branchId ? [branchId] : user.branchIds);
   }
 
   @Post('quotations')
@@ -118,35 +123,24 @@ export class TradeController {
     @Req() req: TenantScopedRequest,
     @CurrentUser() user: AuthenticatedUser,
     @Param('quotationId') quotationId: string,
-    @Body(
-      new ZodValidationPipe(
-        z
-          .object({
-            warehouseId: uuidSchema,
-            customerPoRef: z.string().trim().max(80).optional(),
-            salesRepId: uuidSchema.optional(),
-            reserveStock: z.boolean().default(true),
-          })
-          .strict(),
-      ),
-    )
-    body: { warehouseId: string; customerPoRef?: string; salesRepId?: string; reserveStock: boolean },
+    @Body(new ZodValidationPipe(convertQuotationSchema)) body: ConvertQuotationInput,
   ) {
     return this.tradeService.convertQuotationToSalesOrder({
       db: req.tenantDb!,
       quotationId,
-      warehouseId: body.warehouseId,
-      customerPoRef: body.customerPoRef,
-      salesRepId: body.salesRepId,
-      reserveStock: body.reserveStock,
+      ...body,
       actorUserId: user.id,
     });
   }
 
   @Get('orders')
   @RequirePermissions(PERMISSIONS.SALES_READ)
-  listOrders(@Req() req: TenantScopedRequest, @Query('branchId') branchId?: string) {
-    return this.tradeService.listSalesOrders(req.tenantDb!, branchId);
+  listOrders(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.tradeService.listSalesOrders(req.tenantDb!, branchId ? [branchId] : user.branchIds);
   }
 
   @Post('orders')
@@ -166,8 +160,12 @@ export class TradeController {
 
   @Get('orders/backorders')
   @RequirePermissions(PERMISSIONS.SALES_READ)
-  backorders(@Req() req: TenantScopedRequest, @Query('branchId') branchId?: string) {
-    return this.tradeService.listBackorders(req.tenantDb!, branchId);
+  backorders(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.tradeService.listBackorders(req.tenantDb!, branchId ? [branchId] : user.branchIds);
   }
 
   @Post('deliveries')

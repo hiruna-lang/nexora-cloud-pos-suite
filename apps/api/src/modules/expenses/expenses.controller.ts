@@ -1,69 +1,113 @@
-import { Body, Controller, Get, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Query, Req } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { PERMISSIONS } from '@nexora/permissions';
 import type { AuthenticatedUser } from '@nexora/types';
-import { createExpenseSchema, type CreateExpenseInput } from '@nexora/validation';
+import {
+  createExpenseSchema,
+  createRecurringExpenseSchema,
+  decideExpenseSchema,
+  generateRecurringExpensesSchema,
+  type CreateExpenseInput,
+  type CreateRecurringExpenseInput,
+  type DecideExpenseInput,
+  type GenerateRecurringExpensesInput,
+} from '@nexora/validation';
 import {
   CurrentUser,
   RequireModules,
   RequirePermissions,
 } from '../../common/decorators/auth.decorators';
-import { serializeSafeJson } from '../../common/filters/global-exception.filter';
-import { assertUserBranchAccess } from '../../common/guards/permission-entitlement.guard';
 import type { TenantScopedRequest } from '../../common/guards/tenant-resolution.guard';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+import { ExpensesService } from './expenses.service';
+
+const actorOf = (user: AuthenticatedUser) => ({
+  id: user.id,
+  branchIds: user.branchIds,
+  canApprove: user.permissions.includes(PERMISSIONS.EXPENSE_APPROVE),
+});
 
 @ApiTags('Operational Expenses')
 @Controller('expenses')
 @RequireModules('core.expenses')
 export class ExpensesController {
+  constructor(private readonly service: ExpensesService) {}
+
   @Get()
   @RequirePermissions(PERMISSIONS.EXPENSE_READ)
-  async list(
+  list(
     @Req() req: TenantScopedRequest,
     @CurrentUser() user: AuthenticatedUser,
     @Query('branchId') branchId?: string,
   ) {
-    if (branchId) assertUserBranchAccess(user.branchIds, branchId);
-    const items = await req.tenantDb!.expense.findMany({
-      where: {
-        branchId: branchId ? branchId : { in: user.branchIds },
-      },
-      include: { branch: { select: { code: true, name: true } } },
-      orderBy: { incurredAt: 'desc' },
-      take: 100,
-    });
-    const totalMinor = items.reduce((sum, e) => sum + e.amountMinor, 0n);
-    return serializeSafeJson({ items, totalMinor });
+    return this.service.list(req.tenantDb!, actorOf(user), branchId);
   }
 
   @Post()
   @RequirePermissions(PERMISSIONS.EXPENSE_WRITE)
-  async create(
+  create(
     @Req() req: TenantScopedRequest,
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodValidationPipe(createExpenseSchema)) body: CreateExpenseInput,
   ) {
-    assertUserBranchAccess(user.branchIds, body.branchId);
-    const expense = await req.tenantDb!.expense.create({
-      data: {
-        branchId: body.branchId,
-        category: body.category,
-        description: body.description,
-        amountMinor: BigInt(body.amountMinor),
-        paidFromCash: body.paidFromCash,
-        recordedById: user.id,
-      },
-    });
-    await req.tenantDb!.auditEvent.create({
-      data: {
-        actorUserId: user.id,
-        action: 'EXPENSE.RECORDED',
-        entityType: 'Expense',
-        entityId: expense.id,
-        metadata: { category: body.category, amountMinor: body.amountMinor },
-      },
-    });
-    return serializeSafeJson(expense);
+    return this.service.create(req.tenantDb!, actorOf(user), body);
+  }
+
+  @Get('recurring')
+  @RequirePermissions(PERMISSIONS.EXPENSE_READ)
+  listRecurring(@Req() req: TenantScopedRequest, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.listRecurring(req.tenantDb!, actorOf(user));
+  }
+
+  @Post('recurring')
+  @RequirePermissions(PERMISSIONS.EXPENSE_APPROVE)
+  createRecurring(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(createRecurringExpenseSchema)) body: CreateRecurringExpenseInput,
+  ) {
+    return this.service.createRecurring(req.tenantDb!, actorOf(user), body);
+  }
+
+  @Post('recurring/generate')
+  @RequirePermissions(PERMISSIONS.EXPENSE_WRITE)
+  generate(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(generateRecurringExpensesSchema))
+    body: GenerateRecurringExpensesInput,
+  ) {
+    return this.service.generateRecurring(req.tenantDb!, actorOf(user), body);
+  }
+
+  @Delete('recurring/:recurringId')
+  @RequirePermissions(PERMISSIONS.EXPENSE_APPROVE)
+  stopRecurring(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('recurringId') recurringId: string,
+  ) {
+    return this.service.stopRecurring(req.tenantDb!, actorOf(user), recurringId);
+  }
+
+  @Post(':expenseId/decision')
+  @RequirePermissions(PERMISSIONS.EXPENSE_APPROVE)
+  decide(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('expenseId') expenseId: string,
+    @Body(new ZodValidationPipe(decideExpenseSchema)) body: DecideExpenseInput,
+  ) {
+    return this.service.decide(req.tenantDb!, actorOf(user), expenseId, body);
+  }
+
+  @Post(':expenseId/reimburse')
+  @RequirePermissions(PERMISSIONS.EXPENSE_APPROVE)
+  reimburse(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('expenseId') expenseId: string,
+  ) {
+    return this.service.reimburse(req.tenantDb!, actorOf(user), expenseId);
   }
 }

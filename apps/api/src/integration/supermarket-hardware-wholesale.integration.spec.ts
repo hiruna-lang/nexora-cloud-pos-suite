@@ -4,6 +4,7 @@ import type { AuthenticatedUser, TenantContext } from '@nexora/types';
 import { CryptoService } from '../common/crypto/crypto.service';
 import { IdempotencyService } from '../common/idempotency/idempotency.service';
 import { InventoryService } from '../modules/inventory/inventory.service';
+import { ReturnsService } from '../modules/returns/returns.service';
 import { SalesService } from '../modules/sales/sales.service';
 import { ShiftsService } from '../modules/shifts/shifts.service';
 import { SupermarketService } from '../modules/industries/supermarket/supermarket.service';
@@ -29,7 +30,7 @@ describeLive('Products 04 (Supermarket), 05 (Hardware) & 07 (Wholesale) Live Pos
   const idempotency = new IdempotencyService(crypto);
   const inventoryService = new InventoryService(idempotency);
   const salesService = new SalesService(idempotency, inventoryService);
-  const shiftsService = new ShiftsService();
+  const shiftsService = new ShiftsService(new CryptoService());
   const supermarketService = new SupermarketService(idempotency, inventoryService, crypto);
   const tradeService = new TradeService(idempotency, inventoryService);
 
@@ -41,7 +42,9 @@ describeLive('Products 04 (Supermarket), 05 (Hardware) & 07 (Wholesale) Live Pos
     const branch = await db.branch.findFirstOrThrow({
       include: { warehouses: true, terminals: true },
     });
-    const userRow = await db.user.findFirstOrThrow({ where: { isActive: true } });
+    const userRow = await db.user.findFirstOrThrow({
+      where: { isActive: true, roles: { some: { role: { code: 'BRANCH_MANAGER' } } } },
+    });
     const uom = await db.unitOfMeasure.findFirstOrThrow();
 
     const tenant: TenantContext = {
@@ -420,15 +423,21 @@ describeLive('Products 04 (Supermarket), 05 (Hardware) & 07 (Wholesale) Live Pos
     await tradeService.approveQuotation(db, qt.id, user.id);
 
     // 2. Convert Quotation -> Sales Order (reserves 30 base pieces!)
-    const so = (await tradeService.convertQuotationToSalesOrder({
-      db,
-      quotationId: qt.id,
-      warehouseId: warehouse.id,
-      customerPoRef: 'LANKA-PO-998',
-      salesRepId: user.id,
-      reserveStock: true,
-      actorUserId: user.id,
-    })) as unknown as { id: string; lines: Array<{ id: string }> };
+    const convert = () =>
+      tradeService.convertQuotationToSalesOrder({
+        db,
+        quotationId: qt.id,
+        warehouseId: warehouse.id,
+        customerPoRef: 'LANKA-PO-998',
+        salesRepId: user.id,
+        reserveStock: true,
+        actorUserId: user.id,
+      });
+    // Two simultaneous conversions must still produce one order and one reservation
+    const conversions = await Promise.allSettled([convert(), convert()]);
+    const converted = conversions.filter((c) => c.status === 'fulfilled');
+    expect(converted).toHaveLength(1);
+    const so = converted[0]!.value as unknown as { id: string; lines: Array<{ id: string }> };
 
     const balAfterReserve = await db.inventoryBalance.findUniqueOrThrow({
       where: { warehouseId_variantId: { warehouseId: warehouse.id, variantId: variant.id } },
@@ -455,7 +464,7 @@ describeLive('Products 04 (Supermarket), 05 (Hardware) & 07 (Wholesale) Live Pos
     expect(Number(balAfterDispatch.quantityReserved)).toBe(12); // 30 - 18 = 12 base pcs still reserved
 
     // Backorders list must show exact 1.0 BOX pending
-    const backorders = (await tradeService.listBackorders(db, branch.id)) as unknown as Array<{
+    const backorders = (await tradeService.listBackorders(db, [branch.id])) as unknown as Array<{
       salesOrderLineId: string;
       backorderQty: number;
     }>;
@@ -505,6 +514,66 @@ describeLive('Products 04 (Supermarket), 05 (Hardware) & 07 (Wholesale) Live Pos
       }),
     ).rejects.toThrow();
 
+    // 4b. Cash for the last box reaches the drawer, and a returned box restocks its 12 pieces
+    const dn2 = (await tradeService.dispatchDeliveryNote({
+      db,
+      actorUserId: user.id,
+      input: {
+        idempotencyKey: `dn2-${ts}`,
+        salesOrderId: so.id,
+        lines: [{ salesOrderLineId: so.lines[0]!.id, quantityDecimal: '1' }],
+      },
+    })) as unknown as { data: { id: string } };
+    const invoiceCash = (key: string, amountMinor: number) =>
+      tradeService.invoiceDeliveryNote({
+        db,
+        tenant,
+        user,
+        input: {
+          idempotencyKey: `${key}-${ts}`,
+          deliveryNoteId: dn2.data.id,
+          terminalId: terminal.id,
+          registerShiftId: shift.id,
+          payments: [{ method: 'CASH', amountMinor }],
+        },
+      });
+    await expect(invoiceCash('dn2-over', 200001)).rejects.toThrow();
+    const drawerBefore = await db.registerShift.findUniqueOrThrow({ where: { id: shift.id } });
+    const cashInvoice = (await invoiceCash('dn2-cash', 200000)) as unknown as {
+      data: { sale: { id: string; lines: Array<{ id: string; unitCostMinor: number }> } };
+    };
+    const drawerAfter = await db.registerShift.findUniqueOrThrow({ where: { id: shift.id } });
+    expect(drawerAfter.expectedCashMinor - drawerBefore.expectedCashMinor).toBe(200000n);
+    const costBalance = await db.inventoryBalance.findUniqueOrThrow({
+      where: { warehouseId_variantId: { warehouseId: warehouse.id, variantId: variant.id } },
+    });
+    expect(Number(costBalance.quantityOnHand)).toBe(70);
+    expect(cashInvoice.data.sale.lines[0]!.unitCostMinor).toBe(
+      Number(costBalance.weightedAvgCostMinor || variant.costMinor) * 12,
+    );
+    await new ReturnsService(idempotency, inventoryService).processReturn({
+      db,
+      actorUserId: user.id,
+      input: {
+        idempotencyKey: `dn2-return-${ts}`,
+        originalSaleId: cashInvoice.data.sale.id,
+        warehouseId: warehouse.id,
+        reason: 'Unopened box returned',
+        refundMethod: 'BANK_TRANSFER',
+        lines: [
+          {
+            saleLineId: cashInvoice.data.sale.lines[0]!.id,
+            quantityDecimal: '1',
+            disposition: 'RESTOCKABLE',
+          },
+        ],
+      },
+    });
+    const balAfterReturn = await db.inventoryBalance.findUniqueOrThrow({
+      where: { warehouseId_variantId: { warehouseId: warehouse.id, variantId: variant.id } },
+    });
+    expect(Number(balAfterReturn.quantityOnHand)).toBe(82);
+
     // 5. Post-dated Cheque clears -> reduces contractor AR balance from 200000 to 0
     const chq = (await tradeService.recordCheque({
       db,
@@ -518,9 +587,14 @@ describeLive('Products 04 (Supermarket), 05 (Hardware) & 07 (Wholesale) Live Pos
         chequeDate: new Date().toISOString(),
       },
     })) as unknown as { id: string };
-    await tradeService.updateChequeStatus(db, chq.id, 'CLEARED', user.id);
+    const clear = () => tradeService.updateChequeStatus(db, chq.id, 'CLEARED', user.id);
+    const clearances = await Promise.allSettled([clear(), clear()]);
+    expect(clearances.filter((c) => c.status === 'fulfilled')).toHaveLength(1);
     const contractorFinal = await db.customer.findUniqueOrThrow({ where: { id: contractor.id } });
     expect(Number(contractorFinal.balanceMinor)).toBe(0);
+    await tradeService.updateChequeStatus(db, chq.id, 'BOUNCED', user.id);
+    const afterBounce = await db.customer.findUniqueOrThrow({ where: { id: contractor.id } });
+    expect(Number(afterBounce.balanceMinor)).toBe(200000);
 
     // 6. Hardware Warranty + Project/Customer Profitability report
     const wrn = (await tradeService.createWarranty({

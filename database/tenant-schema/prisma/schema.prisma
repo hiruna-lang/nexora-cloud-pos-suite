@@ -161,6 +161,7 @@ model TenantSettings {
   allowNegativeStock         Boolean                   @default(false)
   ingredientDeductionPolicy  IngredientDeductionPolicy @default(ON_SALE)
   loyaltyEarnPerMinor        Int                       @default(10000)
+  cashVarianceToleranceMinor Int                       @default(0)
   scaleBarcodeConfig         Json                      @default("{\"weightPrefix\":\"20\",\"pricePrefix\":\"21\",\"itemDigits\":5,\"valueDigits\":5,\"weightDecimals\":3,\"priceDecimals\":2}")
   createdAt                 DateTime                  @default(now())
   updatedAt                 DateTime                  @updatedAt
@@ -188,6 +189,8 @@ model Branch {
   registerShifts    RegisterShift[]
   sales             Sale[]
   expenses          Expense[]
+  recurringExpenses RecurringExpense[]
+  scheduledPrices   ScheduledPrice[]
   diningAreas       DiningArea[]
   restaurantTables  RestaurantTable[]
   restaurantOrders  RestaurantOrder[]
@@ -452,6 +455,7 @@ model ProductVariant {
 
   barcodes             ProductBarcode[]
   prices               ProductPrice[]
+  scheduledPrices      ScheduledPrice[]
   balances             InventoryBalance[]
   stockMovements       StockMovement[]
   batches              InventoryBatch[]
@@ -501,6 +505,51 @@ model ProductPrice {
 
   @@unique([priceListId, variantId])
   @@map("product_prices")
+}
+
+/// A selling price that applies between two dates, for one branch or all branches
+model ScheduledPrice {
+  id          String         @id @default(uuid())
+  variantId   String
+  variant     ProductVariant @relation(fields: [variantId], references: [id])
+  branchId    String?
+  branch      Branch?        @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  priceMinor  BigInt
+  startsAt    DateTime
+  endsAt      DateTime?
+  reason      String?
+  createdById String
+  cancelledAt DateTime?
+  createdAt   DateTime       @default(now())
+
+  @@index([variantId, startsAt])
+  @@index([branchId, startsAt])
+  @@map("scheduled_prices")
+}
+
+enum DocumentType {
+  INVOICE
+  QUOTATION
+  DELIVERY_NOTE
+}
+
+/// Business wording and numbering for each A4 document type
+model DocumentTemplate {
+  id            String       @id @default(uuid())
+  documentType  DocumentType @unique
+  title         String
+  headerText    String?
+  termsText     String?
+  footerText    String?
+  showTaxNumber Boolean      @default(true)
+  showSignature Boolean      @default(true)
+  useSequence   Boolean      @default(false)
+  prefix        String
+  nextNumber    Int          @default(1)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@map("document_templates")
 }
 
 model InventoryBalance {
@@ -842,6 +891,8 @@ model Payment {
   recordedById     String
   recordedAt       DateTime                @default(now())
 
+  settlementLines SettlementLine[]
+
   @@index([saleId])
   @@index([method, recordedAt])
   @@map("payments")
@@ -903,7 +954,19 @@ model Expense {
   paidFromCash Boolean  @default(true)
   recordedById String
   incurredAt   DateTime @default(now())
+  status          ExpenseStatus @default(APPROVED)
+  approvedById    String?
+  decidedAt       DateTime?
+  decisionNote    String?
+  isReimbursable  Boolean       @default(false)
+  reimbursedAt    DateTime?
+  attachmentRef   String?
+  registerShiftId String?
+  recurringExpenseId String?
+  recurringExpense   RecurringExpense? @relation(fields: [recurringExpenseId], references: [id])
+  periodKey       String?
 
+  @@unique([recurringExpenseId, periodKey])
   @@index([branchId, incurredAt])
   @@map("expenses")
 }
@@ -2517,4 +2580,85 @@ model DispensingRecord {
   @@index([prescriptionId])
   @@index([batchId])
   @@map("dispensing_records")
+}
+
+enum ExpenseStatus {
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+}
+
+enum SettlementLineStatus {
+  MATCHED
+  AMOUNT_MISMATCH
+  UNMATCHED
+  RESOLVED
+}
+
+model RecurringExpense {
+  id           String   @id @default(uuid())
+  branchId     String
+  branch       Branch   @relation(fields: [branchId], references: [id])
+  category     String
+  description  String
+  amountMinor  BigInt
+  paidFromCash Boolean  @default(false)
+  dayOfMonth   Int
+  isActive     Boolean  @default(true)
+  createdById  String
+  createdAt    DateTime @default(now())
+
+  expenses Expense[]
+
+  @@index([branchId, isActive])
+  @@map("recurring_expenses")
+}
+
+model SavedReport {
+  id          String   @id @default(uuid())
+  name        String
+  definition  Json
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([createdById, name])
+  @@map("saved_reports")
+}
+
+/// Manually entered provider/bank statement. Matching never upgrades a payment
+/// to VERIFIED_GATEWAY; that needs a signed provider event.
+model SettlementBatch {
+  id             String        @id @default(uuid())
+  batchRef       String        @unique
+  idempotencyKey String        @unique
+  branchId       String
+  method         PaymentMethod
+  statementDate  DateTime
+  feeMinor       BigInt        @default(0)
+  createdById    String
+  createdAt      DateTime      @default(now())
+
+  lines SettlementLine[]
+
+  @@index([branchId, statementDate])
+  @@map("settlement_batches")
+}
+
+model SettlementLine {
+  id             String               @id @default(uuid())
+  batchId        String
+  batch          SettlementBatch      @relation(fields: [batchId], references: [id])
+  referenceNo    String
+  amountMinor    BigInt
+  status         SettlementLineStatus
+  paymentId      String?
+  payment        Payment?             @relation(fields: [paymentId], references: [id])
+  resolutionNote String?
+  resolvedById   String?
+  resolvedAt     DateTime?
+
+  @@index([batchId, status])
+  @@index([paymentId])
+  @@map("settlement_lines")
 }

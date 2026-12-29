@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
 
+const POS_EMAIL = process.env['E2E_POS_EMAIL'] ?? 'hirunawettasinghe2022@gmail.com';
+const ADMIN_EMAIL = process.env['SEED_SUPER_ADMIN_EMAIL'] ?? 'hirunawettasinghe2022@gmail.com';
+
 /**
  * End-to-End Browser Acceptance Suite — Product 01: Restaurant POS & Universal Core
  * Runs in a real Chromium browser against live Vite servers, NestJS API, and PostgreSQL.
@@ -24,7 +27,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     page,
   }) => {
     await page.goto('/');
-    await page.getByLabel('Work Email').fill('hirunawettasinghe2022@gmail.com');
+    await page.getByLabel('Work Email').fill(POS_EMAIL);
     await page.getByLabel('Password').fill(process.env['SEED_DEMO_PASSWORD'] ?? 'DemoRestaurant#2026');
     await page.getByRole('button', { name: 'Sign In' }).click();
 
@@ -84,7 +87,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
   }) => {
     const adminUrl = process.env['E2E_ADMIN_URL'] ?? 'http://localhost:5174';
     await page.goto(adminUrl);
-    await page.getByLabel('Nexora Staff Email').fill('hirunawettasinghe2022@gmail.com');
+    await page.getByLabel('Nexora Staff Email').fill(ADMIN_EMAIL);
     await page.getByLabel('Password').fill(process.env['SEED_SUPER_ADMIN_PASSWORD'] ?? 'NexoraAdmin#2026');
     await page.getByRole('button', { name: 'Sign In to Control Plane' }).click();
 
@@ -123,7 +126,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     page,
   }) => {
     await page.goto('/?edition=retail&mode=demo');
-    await page.getByLabel('Work Email').fill('hirunawettasinghe2022@gmail.com');
+    await page.getByLabel('Work Email').fill(POS_EMAIL);
     await page.getByLabel('Password').fill(process.env['SEED_DEMO_PASSWORD'] ?? 'DemoRestaurant#2026');
     await page.getByRole('button', { name: 'Sign In' }).click();
 
@@ -147,7 +150,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     page,
   }) => {
     await page.goto('/?edition=fashion&mode=demo');
-    await page.getByLabel('Work Email').fill('hirunawettasinghe2022@gmail.com');
+    await page.getByLabel('Work Email').fill(POS_EMAIL);
     await page.getByLabel('Password').fill(process.env['SEED_DEMO_PASSWORD'] ?? 'DemoRestaurant#2026');
     await page.getByRole('button', { name: 'Sign In' }).click();
 
@@ -169,7 +172,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     page,
   }) => {
     await page.goto('/?edition=supermarket&mode=demo');
-    await page.getByLabel('Work Email').fill('hirunawettasinghe2022@gmail.com');
+    await page.getByLabel('Work Email').fill(POS_EMAIL);
     await page.getByLabel('Password').fill(process.env['SEED_DEMO_PASSWORD'] ?? 'DemoRestaurant#2026');
     await page.getByRole('button', { name: 'Sign In' }).click();
 
@@ -191,7 +194,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     page,
   }) => {
     await page.goto('/?edition=hardware&mode=demo');
-    await page.getByLabel('Work Email').fill('hirunawettasinghe2022@gmail.com');
+    await page.getByLabel('Work Email').fill(POS_EMAIL);
     await page.getByLabel('Password').fill(process.env['SEED_DEMO_PASSWORD'] ?? 'DemoRestaurant#2026');
     await page.getByRole('button', { name: 'Sign In' }).click();
 
@@ -209,7 +212,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
 
     // Verify Wholesale POS edition also loads cleanly with dedicated branding and B2B modules
     await page.goto('/?edition=wholesale&mode=demo');
-    await page.getByLabel('Work Email').fill('hirunawettasinghe2022@gmail.com');
+    await page.getByLabel('Work Email').fill(POS_EMAIL);
     await page.getByLabel('Password').fill(process.env['SEED_DEMO_PASSWORD'] ?? 'DemoRestaurant#2026');
     await page.getByRole('button', { name: 'Sign In' }).click();
 
@@ -224,7 +227,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     page,
   }) => {
     await page.goto('/?edition=mobile&mode=demo');
-    await page.getByLabel('Work Email').fill('hirunawettasinghe2022@gmail.com');
+    await page.getByLabel('Work Email').fill(POS_EMAIL);
     await page.getByLabel('Password').fill(process.env['SEED_DEMO_PASSWORD'] ?? 'DemoRestaurant#2026');
     await page.getByRole('button', { name: 'Sign In' }).click();
 
@@ -243,7 +246,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     page,
   }) => {
     await page.goto('/?edition=auto-parts&mode=demo');
-    await page.getByLabel('Work Email').fill('hirunawettasinghe2022@gmail.com');
+    await page.getByLabel('Work Email').fill(POS_EMAIL);
     await page.getByLabel('Password').fill(process.env['SEED_DEMO_PASSWORD'] ?? 'DemoRestaurant#2026');
     await page.getByRole('button', { name: 'Sign In' }).click();
 
@@ -258,7 +261,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     page,
   }) => {
     await page.goto('/?edition=bookshop&mode=demo');
-    await page.getByLabel('Work Email').fill('hirunawettasinghe2022@gmail.com');
+    await page.getByLabel('Work Email').fill(POS_EMAIL);
     await page.getByLabel('Password').fill(process.env['SEED_DEMO_PASSWORD'] ?? 'DemoRestaurant#2026');
     await page.getByRole('button', { name: 'Sign In' }).click();
 
@@ -276,7 +279,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     page,
   }) => {
     await page.goto('/?edition=cosmetics&mode=demo');
-    await page.getByLabel('Work Email').fill('hirunawettasinghe2022@gmail.com');
+    await page.getByLabel('Work Email').fill(POS_EMAIL);
     await page.getByLabel('Password').fill(process.env['SEED_DEMO_PASSWORD'] ?? 'DemoRestaurant#2026');
     await page.getByRole('button', { name: 'Sign In' }).click();
 
@@ -289,7 +292,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
 
   test('Product 08 Bakery POS: BOM Production Batches & Custom Cake Orders', async ({ page }) => {
     await page.goto('/?edition=bakery&mode=demo');
-    await page.getByLabel('Work Email').fill('hirunawettasinghe2022@gmail.com');
+    await page.getByLabel('Work Email').fill(POS_EMAIL);
     await page.getByLabel('Password').fill(process.env['SEED_DEMO_PASSWORD'] ?? 'DemoRestaurant#2026');
     await page.getByRole('button', { name: 'Sign In' }).click();
 
@@ -307,7 +310,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     page,
   }) => {
     await page.goto('/?edition=cafe&mode=demo');
-    await page.getByLabel('Work Email').fill('hirunawettasinghe2022@gmail.com');
+    await page.getByLabel('Work Email').fill(POS_EMAIL);
     await page.getByLabel('Password').fill(process.env['SEED_DEMO_PASSWORD'] ?? 'DemoRestaurant#2026');
     await page.getByRole('button', { name: 'Sign In' }).click();
 
@@ -322,7 +325,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     page,
   }) => {
     await page.goto('/?edition=salon&mode=demo');
-    await page.getByLabel('Work Email').fill('hirunawettasinghe2022@gmail.com');
+    await page.getByLabel('Work Email').fill(POS_EMAIL);
     await page.getByLabel('Password').fill(process.env['SEED_DEMO_PASSWORD'] ?? 'DemoRestaurant#2026');
     await page.getByRole('button', { name: 'Sign In' }).click();
 
@@ -337,7 +340,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     page,
   }) => {
     await page.goto('/?edition=pharmacy&mode=demo');
-    await page.getByLabel('Work Email').fill('hirunawettasinghe2022@gmail.com');
+    await page.getByLabel('Work Email').fill(POS_EMAIL);
     await page.getByLabel('Password').fill(process.env['SEED_DEMO_PASSWORD'] ?? 'DemoRestaurant#2026');
     await page.getByRole('button', { name: 'Sign In' }).click();
 
@@ -348,7 +351,7 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     await expect(page.getByText(/ISOLATED DEV\/DEMO SANDBOX — FICTIONAL DATA ONLY/i)).toBeVisible();
 
     await page.goto('/?edition=clinic&mode=demo');
-    await page.getByLabel('Work Email').fill('hirunawettasinghe2022@gmail.com');
+    await page.getByLabel('Work Email').fill(POS_EMAIL);
     await page.getByLabel('Password').fill(process.env['SEED_DEMO_PASSWORD'] ?? 'DemoRestaurant#2026');
     await page.getByRole('button', { name: 'Sign In' }).click();
 

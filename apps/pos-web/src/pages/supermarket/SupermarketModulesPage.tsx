@@ -13,8 +13,10 @@ import {
   Input,
 } from '@nexora/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSaleQuote } from '../../lib/useSaleQuote';
 import { useSession } from '../../context/SessionContext';
 import { apiFetch, generateIdempotencyKey } from '../../lib/api';
+import { StockActions } from './StockActions';
 
 interface LaneLine {
   variantId: string;
@@ -74,15 +76,24 @@ export function SupermarketLanePage(): React.JSX.Element {
     onError: (e) => setFeedback({ tone: 'danger', text: e instanceof Error ? e.message : 'Item not found' }),
   });
 
+  const saleLines = lines.map((l) => ({
+    variantId: l.variantId,
+    quantityDecimal: l.quantityDecimal,
+    discount: { type: 'NONE' },
+  }));
+  const quote = useSaleQuote(
+    lines.length > 0 && activeBranch ? { branchId: activeBranch.id, lines: saleLines } : null,
+  );
+
   const checkoutMutation = useMutation({
     mutationFn: (holdOnly: boolean) => {
       if (!activeBranch || !activeWarehouseId || !activeTerminalId || !openShift) {
         throw new Error('Open a register shift first.');
       }
-      const totalMinor = lines.reduce(
-        (s, l) => s + Math.round(l.unitPriceMinor * Number(l.quantityDecimal)),
-        0,
-      );
+      if (!holdOnly && (!quote.totals || !quote.ready)) {
+        throw new Error('Wait for the server total.');
+      }
+      const totalMinor = quote.totals?.grandTotalMinor ?? 0;
       return apiFetch('/sales/checkout', {
         method: 'POST',
         body: JSON.stringify({
@@ -93,11 +104,7 @@ export function SupermarketLanePage(): React.JSX.Element {
           registerShiftId: openShift.id,
           applyPromotions: true,
           holdOnly,
-          lines: lines.map((l) => ({
-            variantId: l.variantId,
-            quantityDecimal: l.quantityDecimal,
-            discount: { type: 'NONE' },
-          })),
+          lines: saleLines,
           payments: holdOnly
             ? []
             : [{ method: 'CASH', amountMinor: totalMinor, tenderedMinor: totalMinor }],
@@ -189,6 +196,23 @@ export function SupermarketLanePage(): React.JSX.Element {
             </tbody>
           </DataTable>
 
+          {quote.error ? <Alert tone="danger">{quote.error.message}</Alert> : null}
+          {quote.totals ? (
+            <div className="flex justify-end gap-6 text-sm">
+              <span>
+                Tax{' '}
+                <span className="tabular-nums">
+                  {formatCurrencyMinor(quote.totals.taxTotalMinor, currency)}
+                </span>
+              </span>
+              <span className="font-bold">
+                TOTAL{' '}
+                <span className="tabular-nums">
+                  {formatCurrencyMinor(quote.totals.grandTotalMinor, currency)}
+                </span>
+              </span>
+            </div>
+          ) : null}
           <div className="flex justify-end gap-2">
             <Button
               variant="outline"
@@ -199,7 +223,9 @@ export function SupermarketLanePage(): React.JSX.Element {
             </Button>
             <Button
               variant="secondary"
-              disabled={lines.length === 0 || !openShift || checkoutMutation.isPending}
+              disabled={
+                lines.length === 0 || !openShift || !quote.ready || checkoutMutation.isPending
+              }
               onClick={() => checkoutMutation.mutate(false)}
             >
               Complete Cash Checkout
@@ -311,6 +337,7 @@ export function SupermarketOpsPage(): React.JSX.Element {
         ) : null}
       </div>
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
+      <StockActions />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card>

@@ -31,7 +31,7 @@ describeLive('Live PostgreSQL Concurrency & End-to-End POS Suite', () => {
   const purchasingService = new PurchasingService(idempotency, inventoryService);
   const salesService = new SalesService(idempotency, inventoryService);
   const returnsService = new ReturnsService(idempotency, inventoryService);
-  const shiftsService = new ShiftsService();
+  const shiftsService = new ShiftsService(new CryptoService());
   const usersService = new UsersService(crypto);
   const restaurantService = new RestaurantService(
     idempotency,
@@ -51,7 +51,7 @@ describeLive('Live PostgreSQL Concurrency & End-to-End POS Suite', () => {
       include: { warehouses: true, terminals: true },
     });
     const userRow = await db.user.findFirstOrThrow({
-      where: { isActive: true },
+      where: { isActive: true, roles: { some: { role: { code: 'BRANCH_MANAGER' } } } },
     });
     const tenant: TenantContext = {
       tenantId: 'demo-restaurant-tenant',

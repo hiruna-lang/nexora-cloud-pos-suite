@@ -107,11 +107,13 @@ export class PurchasingController {
   @RequirePermissions(PERMISSIONS.PURCHASING_READ)
   grns(
     @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
     @Query(new ZodValidationPipe(paginationQuerySchema))
     pagination?: { page: number; pageSize: number },
   ) {
     return this.purchasingService.listGoodsReceipts(
       req.tenantDb!,
+      user.branchIds,
       pagination?.page ?? 1,
       pagination?.pageSize ?? 25,
     );

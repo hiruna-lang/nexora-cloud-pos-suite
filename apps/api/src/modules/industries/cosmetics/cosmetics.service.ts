@@ -324,7 +324,7 @@ export class CosmeticsService {
         action: 'COSMETICS.BEAUTY_PROFILE_UPDATED',
         entityType: 'CustomerBeautyProfile',
         entityId: profile.id,
-        metadata: { customerId: customer.id, assignedConsultantId: profile.assignedConsultantId ?? null },
+        metadata: { customerId: customer.id, consentConfirmed: params.input.consentConfirmed, assignedConsultantId: profile.assignedConsultantId ?? null },
       },
     });
     return profile;

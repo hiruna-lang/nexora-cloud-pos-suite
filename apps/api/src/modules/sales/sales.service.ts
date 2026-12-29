@@ -21,9 +21,11 @@ import {
 import { hasAllPermissions, PERMISSIONS } from '@nexora/permissions';
 import { renderThermalReceiptHtml, type ThermalPaperWidth } from '@nexora/printing';
 import type { AuthenticatedUser, TenantContext } from '@nexora/types';
-import type { CheckoutSaleInput } from '@nexora/validation';
+import type { CheckoutSaleInput, QuoteSaleInput } from '@nexora/validation';
+import { nextDocumentNumber } from '../../common/documents/document-number';
 import { serializeSafeJson } from '../../common/filters/global-exception.filter';
 import { IdempotencyService } from '../../common/idempotency/idempotency.service';
+import { applyScheduledPrices } from '../../common/pricing/scheduled-price';
 import { InventoryService } from '../inventory/inventory.service';
 
 function resolvePaymentVerificationMode(method: PaymentMethod): PaymentVerificationMode {
@@ -42,6 +44,200 @@ export class SalesService {
     private readonly idempotency: IdempotencyService,
     private readonly inventoryService: InventoryService,
   ) {}
+
+  /**
+   * Prices a cart exactly as checkout does: scheduled and customer prices, override authority,
+   * promotions, tax, service charge and rounding. The POS shows and collects this total.
+   */
+  private async priceCart(params: {
+    db: TenantPrismaClient;
+    user: AuthenticatedUser;
+    input: QuoteSaleInput;
+  }) {
+    const settings = await params.db.tenantSettings.findFirst();
+    const variantIds = Array.from(new Set(params.input.lines.map((l) => l.variantId)));
+    const now = new Date();
+    const [baseVariants, customerPrices, activePromotions] = await Promise.all([
+      params.db.productVariant.findMany({
+        where: { id: { in: variantIds }, isActive: true },
+        include: {
+          product: { include: { taxRule: true, collection: true } },
+          recipe: { include: { ingredients: true } },
+        },
+      }),
+      params.input.customerId
+        ? params.db.customerPrice.findMany({
+            where: { customerId: params.input.customerId, variantId: { in: variantIds } },
+          })
+        : [],
+      params.input.applyPromotions !== false
+        ? params.db.promotion.findMany({
+            where: {
+              isActive: true,
+              startsAt: { lte: now },
+              OR: [{ endsAt: null }, { endsAt: { gte: now } }],
+            },
+            orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }],
+          })
+        : [],
+    ]);
+    const variants = await applyScheduledPrices(
+      params.db,
+      { branchId: params.input.branchId },
+      baseVariants,
+      now,
+    );
+    const variantMap = new Map(variants.map((v) => [v.id, v]));
+    // A restaurant bill keeps the prices agreed when it was ordered, including modifiers
+    const orderItems = params.input.restaurantOrderId
+      ? await params.db.restaurantOrderItem.findMany({
+          where: {
+            orderId: params.input.restaurantOrderId,
+            isCancelled: false,
+            order: { branchId: params.input.branchId },
+          },
+          select: { variantId: true, quantity: true, unitPriceMinor: true },
+        })
+      : [];
+    const takeOrderedPrice = (variantId: string, quantityDecimal: string) => {
+      const index = orderItems.findIndex(
+        (i) =>
+          i.variantId === variantId &&
+          parseQuantityScaled(i.quantity.toString()) === parseQuantityScaled(quantityDecimal),
+      );
+      return index < 0 ? undefined : Number(orderItems.splice(index, 1)[0]!.unitPriceMinor);
+    };
+    const custPriceMap = new Map(customerPrices.map((cp) => [cp.variantId, Number(cp.priceMinor)]));
+    const couponUpper = params.input.couponCode?.trim().toUpperCase();
+
+    // Validate every line, authority for overrides, customer prices & server-enforced promotions
+    const calcLines = params.input.lines.map((line, idx) => {
+      const variant = variantMap.get(line.variantId);
+      if (!variant || !variant.product.isActive) {
+        throw new NotFoundException({
+          code: 'VARIANT_NOT_FOUND',
+          message: `Product variant ${line.variantId} is unavailable`,
+        });
+      }
+
+      let effectivePriceMinor =
+        takeOrderedPrice(variant.id, line.quantityDecimal) ??
+        custPriceMap.get(variant.id) ??
+        Number(variant.sellingPriceMinor);
+      if (line.overrideUnitPriceMinor !== undefined) {
+        if (!hasAllPermissions(params.user.permissions, [PERMISSIONS.POS_PRICE_OVERRIDE])) {
+          throw new ForbiddenException({
+            code: 'PRICE_OVERRIDE_FORBIDDEN',
+            message: 'Price override requires manager authorisation permission',
+          });
+        }
+        if (
+          variant.minSellingPriceMinor !== null &&
+          BigInt(line.overrideUnitPriceMinor) < variant.minSellingPriceMinor
+        ) {
+          throw new BadRequestException({
+            code: 'BELOW_MIN_SELLING_PRICE',
+            message: `Override price for ${variant.name} is below configured minimum selling price`,
+          });
+        }
+        effectivePriceMinor = line.overrideUnitPriceMinor;
+      }
+
+      // Evaluate active promotions + collection markdown when line has no manual override discount
+      let effectiveDiscount = line.discount;
+      if (
+        params.input.applyPromotions !== false &&
+        line.discount.type === 'NONE' &&
+        line.overrideUnitPriceMinor === undefined
+      ) {
+        const lineGrossBig = multiplyMinorByQuantity(effectivePriceMinor, line.quantityDecimal);
+        const qtyScaled = parseQuantityScaled(line.quantityDecimal);
+        let remainingBig = lineGrossBig;
+
+        const colMarkdownBps = variant.product.collection?.markdownBps ?? 0;
+        if (colMarkdownBps > 0 && remainingBig > 0n) {
+          remainingBig -= (remainingBig * BigInt(colMarkdownBps) + 5000n) / 10000n;
+        }
+
+        for (const promo of activePromotions) {
+          if (promo.couponCode && promo.couponCode !== couponUpper) continue;
+          if (promo.targetVariantId && promo.targetVariantId !== variant.id) continue;
+          if (promo.targetCategoryId && promo.targetCategoryId !== variant.product.categoryId) {
+            continue;
+          }
+
+          let discBig = 0n;
+          if (promo.type === 'FIXED_AMOUNT' && promo.discountMinor) {
+            discBig = promo.discountMinor > remainingBig ? remainingBig : promo.discountMinor;
+          } else if (promo.type === 'PERCENTAGE' && promo.discountBps) {
+            discBig = (remainingBig * BigInt(promo.discountBps) + 5000n) / 10000n;
+          } else if (promo.type === 'QUANTITY_TIER' && promo.minQty) {
+            if (qtyScaled >= parseQuantityScaled(promo.minQty.toString())) {
+              if (promo.discountBps) {
+                discBig = (remainingBig * BigInt(promo.discountBps) + 5000n) / 10000n;
+              } else if (promo.discountMinor) {
+                discBig = promo.discountMinor > remainingBig ? remainingBig : promo.discountMinor;
+              }
+            }
+          } else if (promo.type === 'BUNDLE' && promo.minQty && promo.discountMinor) {
+            const bundleSize = parseQuantityScaled(promo.minQty.toString());
+            if (bundleSize > 0n && qtyScaled >= bundleSize) {
+              discBig = (qtyScaled / bundleSize) * promo.discountMinor;
+              if (discBig > remainingBig) discBig = remainingBig;
+            }
+          } else if (promo.type === 'BOGO' && promo.buyQty && promo.getQty) {
+            const wholeUnits = Number(qtyScaled / QUANTITY_SCALE);
+            const groupSize = promo.buyQty + promo.getQty;
+            if (groupSize > 0 && wholeUnits >= groupSize) {
+              const freeUnits = Math.floor(wholeUnits / groupSize) * promo.getQty;
+              discBig = BigInt(freeUnits) * BigInt(effectivePriceMinor);
+              if (discBig > remainingBig) discBig = remainingBig;
+            }
+          }
+
+          if (discBig > 0n) {
+            remainingBig -= discBig;
+            if (!promo.stackable) break;
+          }
+        }
+
+        const promoDiscMinor = Number(lineGrossBig - remainingBig);
+        if (promoDiscMinor > 0) {
+          effectiveDiscount = { type: 'FIXED_MINOR', amountMinor: promoDiscMinor };
+        }
+      }
+
+      const taxRule = variant.product.taxRule;
+      const taxActive =
+        taxRule &&
+        taxRule.isActive &&
+        taxRule.effectiveFrom <= now &&
+        (taxRule.effectiveTo === null || taxRule.effectiveTo >= now);
+
+      return {
+        lineId: `line-${idx}`,
+        unitPriceMinor: effectivePriceMinor,
+        quantityDecimal: line.quantityDecimal,
+        discount: effectiveDiscount,
+        tax: taxActive
+          ? { rateBps: taxRule.rateBps, isInclusive: taxRule.isInclusive }
+          : { rateBps: 0, isInclusive: false },
+      };
+    });
+
+    const totals = calculateSaleTotals({
+      lines: calcLines,
+      invoiceDiscount: params.input.invoiceDiscount,
+      serviceChargeBps: params.input.serviceChargeBps,
+      cashRoundingUnitMinor:
+        params.input.cashRoundingUnitMinor || (settings?.cashRoundingUnitMinor ?? 0),
+    });
+    return { settings, variantMap, totals };
+  }
+
+  async quote(params: { db: TenantPrismaClient; user: AuthenticatedUser; input: QuoteSaleInput }) {
+    return (await this.priceCart(params)).totals;
+  }
 
   /**
    * Authoritative Server-Side Checkout Transaction:
@@ -74,156 +270,7 @@ export class SalesService {
           });
         }
 
-        const settings = await params.db.tenantSettings.findFirst();
-        const variantIds = Array.from(new Set(params.input.lines.map((l) => l.variantId)));
-        const now = new Date();
-        const [variants, customerPrices, activePromotions] = await Promise.all([
-          params.db.productVariant.findMany({
-            where: { id: { in: variantIds }, isActive: true },
-            include: {
-              product: { include: { taxRule: true, collection: true } },
-              recipe: { include: { ingredients: true } },
-            },
-          }),
-          params.input.customerId
-            ? params.db.customerPrice.findMany({
-                where: { customerId: params.input.customerId, variantId: { in: variantIds } },
-              })
-            : [],
-          params.input.applyPromotions !== false
-            ? params.db.promotion.findMany({
-                where: {
-                  isActive: true,
-                  startsAt: { lte: now },
-                  OR: [{ endsAt: null }, { endsAt: { gte: now } }],
-                },
-                orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }],
-              })
-            : [],
-        ]);
-        const variantMap = new Map(variants.map((v) => [v.id, v]));
-        const custPriceMap = new Map(customerPrices.map((cp) => [cp.variantId, Number(cp.priceMinor)]));
-        const couponUpper = params.input.couponCode?.trim().toUpperCase();
-
-        // Validate every line, authority for overrides, customer prices & server-enforced promotions
-        const calcLines = params.input.lines.map((line, idx) => {
-          const variant = variantMap.get(line.variantId);
-          if (!variant || !variant.product.isActive) {
-            throw new NotFoundException({
-              code: 'VARIANT_NOT_FOUND',
-              message: `Product variant ${line.variantId} is unavailable`,
-            });
-          }
-
-          let effectivePriceMinor = custPriceMap.get(variant.id) ?? Number(variant.sellingPriceMinor);
-          if (line.overrideUnitPriceMinor !== undefined) {
-            if (!hasAllPermissions(params.user.permissions, [PERMISSIONS.POS_PRICE_OVERRIDE])) {
-              throw new ForbiddenException({
-                code: 'PRICE_OVERRIDE_FORBIDDEN',
-                message: 'Price override requires manager authorisation permission',
-              });
-            }
-            if (
-              variant.minSellingPriceMinor !== null &&
-              BigInt(line.overrideUnitPriceMinor) < variant.minSellingPriceMinor
-            ) {
-              throw new BadRequestException({
-                code: 'BELOW_MIN_SELLING_PRICE',
-                message: `Override price for ${variant.name} is below configured minimum selling price`,
-              });
-            }
-            effectivePriceMinor = line.overrideUnitPriceMinor;
-          }
-
-          // Evaluate active promotions + collection markdown when line has no manual override discount
-          let effectiveDiscount = line.discount;
-          if (
-            params.input.applyPromotions !== false &&
-            line.discount.type === 'NONE' &&
-            line.overrideUnitPriceMinor === undefined
-          ) {
-            const lineGrossBig = multiplyMinorByQuantity(effectivePriceMinor, line.quantityDecimal);
-            const qtyScaled = parseQuantityScaled(line.quantityDecimal);
-            let remainingBig = lineGrossBig;
-
-            const colMarkdownBps = variant.product.collection?.markdownBps ?? 0;
-            if (colMarkdownBps > 0 && remainingBig > 0n) {
-              remainingBig -= (remainingBig * BigInt(colMarkdownBps) + 5000n) / 10000n;
-            }
-
-            for (const promo of activePromotions) {
-              if (promo.couponCode && promo.couponCode !== couponUpper) continue;
-              if (promo.targetVariantId && promo.targetVariantId !== variant.id) continue;
-              if (promo.targetCategoryId && promo.targetCategoryId !== variant.product.categoryId) {
-                continue;
-              }
-
-              let discBig = 0n;
-              if (promo.type === 'FIXED_AMOUNT' && promo.discountMinor) {
-                discBig = promo.discountMinor > remainingBig ? remainingBig : promo.discountMinor;
-              } else if (promo.type === 'PERCENTAGE' && promo.discountBps) {
-                discBig = (remainingBig * BigInt(promo.discountBps) + 5000n) / 10000n;
-              } else if (promo.type === 'QUANTITY_TIER' && promo.minQty) {
-                if (qtyScaled >= parseQuantityScaled(promo.minQty.toString())) {
-                  if (promo.discountBps) {
-                    discBig = (remainingBig * BigInt(promo.discountBps) + 5000n) / 10000n;
-                  } else if (promo.discountMinor) {
-                    discBig = promo.discountMinor > remainingBig ? remainingBig : promo.discountMinor;
-                  }
-                }
-              } else if (promo.type === 'BUNDLE' && promo.minQty && promo.discountMinor) {
-                const bundleSize = parseQuantityScaled(promo.minQty.toString());
-                if (bundleSize > 0n && qtyScaled >= bundleSize) {
-                  discBig = (qtyScaled / bundleSize) * promo.discountMinor;
-                  if (discBig > remainingBig) discBig = remainingBig;
-                }
-              } else if (promo.type === 'BOGO' && promo.buyQty && promo.getQty) {
-                const wholeUnits = Number(qtyScaled / QUANTITY_SCALE);
-                const groupSize = promo.buyQty + promo.getQty;
-                if (groupSize > 0 && wholeUnits >= groupSize) {
-                  const freeUnits = Math.floor(wholeUnits / groupSize) * promo.getQty;
-                  discBig = BigInt(freeUnits) * BigInt(effectivePriceMinor);
-                  if (discBig > remainingBig) discBig = remainingBig;
-                }
-              }
-
-              if (discBig > 0n) {
-                remainingBig -= discBig;
-                if (!promo.stackable) break;
-              }
-            }
-
-            const promoDiscMinor = Number(lineGrossBig - remainingBig);
-            if (promoDiscMinor > 0) {
-              effectiveDiscount = { type: 'FIXED_MINOR', amountMinor: promoDiscMinor };
-            }
-          }
-
-          const taxRule = variant.product.taxRule;
-          const taxActive =
-            taxRule &&
-            taxRule.isActive &&
-            taxRule.effectiveFrom <= now &&
-            (taxRule.effectiveTo === null || taxRule.effectiveTo >= now);
-
-          return {
-            lineId: `line-${idx}`,
-            unitPriceMinor: effectivePriceMinor,
-            quantityDecimal: line.quantityDecimal,
-            discount: effectiveDiscount,
-            tax: taxActive
-              ? { rateBps: taxRule.rateBps, isInclusive: taxRule.isInclusive }
-              : { rateBps: 0, isInclusive: false },
-          };
-        });
-
-        const totals = calculateSaleTotals({
-          lines: calcLines,
-          invoiceDiscount: params.input.invoiceDiscount,
-          serviceChargeBps: params.input.serviceChargeBps,
-          cashRoundingUnitMinor:
-            params.input.cashRoundingUnitMinor || (settings?.cashRoundingUnitMinor ?? 0),
-        });
+        const { settings, variantMap, totals } = await this.priceCart(params);
 
         // Validate payment coverage when completing (non-held) sale
         const totalPaidMinor = params.input.payments.reduce((sum, p) => sum + p.amountMinor, 0);
@@ -234,6 +281,12 @@ export class SalesService {
             throw new BadRequestException({
               code: 'INSUFFICIENT_PAYMENT',
               message: `Payment total (${totalPaidMinor}) is less than grand total (${totals.grandTotalMinor})`,
+            });
+          }
+          if (totalPaidMinor > totals.grandTotalMinor) {
+            throw new BadRequestException({
+              code: 'PAYMENT_EXCEEDS_TOTAL',
+              message: 'The total changed or the payment is too high. Check the total and try again.',
             });
           }
           if (hasCreditPayment && !params.input.customerId) {
@@ -255,9 +308,26 @@ export class SalesService {
         const suffix = `${Date.now().toString().slice(-8)}-${Math.floor(Math.random() * 900 + 100)}`;
         const saleNumber = `SAL-${suffix}`;
         const invoicePrefix = settings?.invoicePrefix ?? 'INV';
-        const invoiceNumber = `${invoicePrefix}-${suffix}`;
 
         const createdSale = await params.db.$transaction(async (tx) => {
+          if (params.input.resumesHeldSaleId) {
+            // Closes the held bill in the same transaction, so two tills cannot both sell it
+            const { count } = await tx.sale.updateMany({
+              where: {
+                id: params.input.resumesHeldSaleId,
+                branchId: params.input.branchId,
+                status: 'HELD',
+              },
+              data: { status: 'VOIDED', notes: `Resumed as ${saleNumber}` },
+            });
+            if (count === 0) {
+              throw new ConflictException({
+                code: 'HELD_SALE_UNAVAILABLE',
+                message: 'This held bill was already resumed or voided',
+              });
+            }
+          }
+
           // Verify credit limit atomically when credit payment is used
           const creditAmount = params.input.payments
             .filter((p) => p.method === 'CREDIT')
@@ -439,6 +509,10 @@ export class SalesService {
               notes: inputLine.notes,
             });
           }
+
+          const invoiceNumber = params.input.holdOnly
+            ? ''
+            : await nextDocumentNumber(tx, 'INVOICE', `${invoicePrefix}-${suffix}`);
 
           const sale = await tx.sale.create({
             data: {
@@ -632,6 +706,7 @@ export class SalesService {
                 saleNumber,
                 grandTotalMinor: totals.grandTotalMinor,
                 paymentCount: params.input.payments.length,
+                resumedHeldSaleId: params.input.resumesHeldSaleId,
               },
             },
           });
@@ -646,13 +721,13 @@ export class SalesService {
 
   async listSales(params: {
     db: TenantPrismaClient;
-    branchId?: string;
+    branchIds: string[];
     status?: 'HELD' | 'COMPLETED' | 'PARTIALLY_RETURNED' | 'FULLY_RETURNED';
     page: number;
     pageSize: number;
   }) {
     const where = {
-      ...(params.branchId ? { branchId: params.branchId } : {}),
+      branchId: { in: params.branchIds },
       ...(params.status ? { status: params.status } : {}),
     };
     const [total, items] = await Promise.all([
@@ -761,7 +836,8 @@ export class SalesService {
           isManualExternal: p.verificationMode === 'MANUAL_EXTERNAL',
         })),
         changeMinor: Number(sale.changeMinor),
-        footerNote: settings?.receiptFooter ?? undefined,
+        headerNote: sale.branch.receiptHeader ?? undefined,
+        footerNote: sale.branch.receiptFooter ?? settings?.receiptFooter ?? undefined,
       },
       params.width,
     );

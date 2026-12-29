@@ -77,7 +77,7 @@ describeLive('Product 02 (Retail POS) & Product 03 (Clothing & Fashion POS) Live
   const inventoryService = new InventoryService(idempotency);
   const returnsService = new ReturnsService(idempotency, inventoryService);
   const salesService = new SalesService(idempotency, inventoryService);
-  const shiftsService = new ShiftsService();
+  const shiftsService = new ShiftsService(new CryptoService());
   const retailService = new RetailService(idempotency, inventoryService);
   const fashionService = new FashionService(idempotency, inventoryService);
 
@@ -89,7 +89,9 @@ describeLive('Product 02 (Retail POS) & Product 03 (Clothing & Fashion POS) Live
     const branch = await db.branch.findFirstOrThrow({
       include: { warehouses: true, terminals: true },
     });
-    const userRow = await db.user.findFirstOrThrow({ where: { isActive: true } });
+    const userRow = await db.user.findFirstOrThrow({
+      where: { isActive: true, roles: { some: { role: { code: 'BRANCH_MANAGER' } } } },
+    });
     const uom = await db.unitOfMeasure.findFirstOrThrow();
 
     const tenant: TenantContext = {

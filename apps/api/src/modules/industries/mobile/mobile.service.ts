@@ -18,7 +18,9 @@ import type {
   UpdateRepairJobCardInput,
   WarrantyClaimInput,
 } from '@nexora/validation';
+import { nextDocumentNumber } from '../../../common/documents/document-number';
 import { serializeSafeJson } from '../../../common/filters/global-exception.filter';
+import { applyScheduledPrices } from '../../../common/pricing/scheduled-price';
 import { IdempotencyService } from '../../../common/idempotency/idempotency.service';
 import { InventoryService } from '../../inventory/inventory.service';
 
@@ -325,10 +327,14 @@ export class MobileService {
             });
           }
 
-          const variant = await tx.productVariant.findUnique({
-            where: { id: serialRow.variantId },
-            include: { product: { include: { taxRule: true } } },
-          });
+          const [variant] = await applyScheduledPrices(
+            tx,
+            { branchId: params.input.branchId },
+            await tx.productVariant.findMany({
+              where: { id: serialRow.variantId },
+              include: { product: { include: { taxRule: true } } },
+            }),
+          );
           if (!variant) {
             throw new NotFoundException({ code: 'VARIANT_NOT_FOUND', message: 'Variant not found' });
           }
@@ -365,7 +371,11 @@ export class MobileService {
           const changeMinor = Math.max(0, totalPaidMinor - grandTotalMinor);
           const seq = Date.now().toString(36).toUpperCase();
           const saleNumber = `MOB-${seq}`;
-          const invoiceNumber = `${settings?.invoicePrefix ?? 'INV'}-MOB-${seq}`;
+          const invoiceNumber = await nextDocumentNumber(
+            tx,
+            'INVOICE',
+            `${settings?.invoicePrefix ?? 'INV'}-MOB-${seq}`,
+          );
 
           // Strictly forbid negative inventory for uniquely serialised devices!
           await this.inventoryService.applyStockDeltaTx({

@@ -1,22 +1,30 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import type { TenantPrismaClient } from '@nexora/db-tenant';
+import type { TenantPrisma, TenantPrismaClient } from '@nexora/db-tenant';
+import { PERMISSIONS } from '@nexora/permissions';
 import type {
   CloseShiftInput,
   OpenShiftInput,
   ShiftCashMovementInput,
 } from '@nexora/validation';
+import { CryptoService } from '../../common/crypto/crypto.service';
+import { verifyApprover } from '../../common/crypto/verify-approver';
 import { serializeSafeJson } from '../../common/filters/global-exception.filter';
+import { assertUserBranchAccess } from '../../common/guards/permission-entitlement.guard';
 
 @Injectable()
 export class ShiftsService {
-  async listShifts(db: TenantPrismaClient, branchId?: string) {
+  constructor(private readonly crypto: CryptoService) {}
+
+  async listShifts(db: TenantPrismaClient, branchIds: string[], branchId?: string) {
+    if (branchId) assertUserBranchAccess(branchIds, branchId);
     const items = await db.registerShift.findMany({
-      where: branchId ? { branchId } : undefined,
+      where: { branchId: branchId ? branchId : { in: branchIds } },
       include: {
         terminal: { select: { code: true, name: true } },
         openedBy: { select: { fullName: true } },
@@ -102,6 +110,7 @@ export class ShiftsService {
         : -BigInt(params.input.amountMinor);
 
     const updated = await params.db.$transaction(async (tx) => {
+      await this.lockOpenShift(tx, shift.id);
       await tx.registerShiftEntry.create({
         data: {
           registerShiftId: shift.id,
@@ -118,6 +127,30 @@ export class ShiftsService {
       });
     });
     return serializeSafeJson(updated);
+  }
+
+  /** Every action on a single shift must stay inside the user's branches. */
+  async assertShiftAccess(db: TenantPrismaClient, branchIds: string[], shiftId: string) {
+    const shift = await db.registerShift.findUnique({
+      where: { id: shiftId },
+      select: { branchId: true },
+    });
+    if (!shift) {
+      throw new NotFoundException({ code: 'SHIFT_NOT_FOUND', message: 'Register shift not found' });
+    }
+    assertUserBranchAccess(branchIds, shift.branchId);
+  }
+
+  private async lockOpenShift(tx: TenantPrisma.TransactionClient, shiftId: string) {
+    await tx.$queryRaw`SELECT id FROM register_shifts WHERE id = ${shiftId} FOR UPDATE`;
+    const shift = await tx.registerShift.findUniqueOrThrow({ where: { id: shiftId } });
+    if (shift.status !== 'OPEN') {
+      throw new ConflictException({
+        code: 'SHIFT_ALREADY_CLOSED',
+        message: 'Register shift is already closed and immutable',
+      });
+    }
+    return shift;
   }
 
   async getReportSnapshot(db: TenantPrismaClient, shiftId: string) {
@@ -164,6 +197,7 @@ export class ShiftsService {
 
   /**
    * Closes shift permanently and records expected vs actual cash variance.
+   * A difference above the business tolerance needs a reason and someone with approval authority.
    * Posted Z-reports are immutable.
    */
   async closeShift(params: {
@@ -171,6 +205,7 @@ export class ShiftsService {
     shiftId: string;
     input: CloseShiftInput;
     actorUserId: string;
+    canApproveVariance?: boolean;
   }) {
     const shift = await params.db.registerShift.findUnique({ where: { id: params.shiftId } });
     if (!shift) {
@@ -184,9 +219,41 @@ export class ShiftsService {
     }
 
     const actualMinor = BigInt(params.input.actualCashMinor);
-    const varianceMinor = actualMinor - shift.expectedCashMinor;
+    const settings = await params.db.tenantSettings.findFirst();
+    const toleranceMinor = BigInt(settings?.cashVarianceToleranceMinor ?? 0);
+    const approverId = params.input.managerApproval
+      ? (
+          await verifyApprover({
+            db: params.db,
+            crypto: this.crypto,
+            branchId: shift.branchId,
+            ...params.input.managerApproval,
+            anyOfPermissions: [PERMISSIONS.SHIFT_APPROVE_VARIANCE],
+          })
+        ).id
+      : params.canApproveVariance
+        ? params.actorUserId
+        : null;
 
     const closed = await params.db.$transaction(async (tx) => {
+      // Read expected cash under the lock so a late sale or movement is always counted
+      const { expectedCashMinor } = await this.lockOpenShift(tx, shift.id);
+      const varianceMinor = actualMinor - expectedCashMinor;
+      const needsApproval =
+        varianceMinor > toleranceMinor || varianceMinor < -toleranceMinor;
+      if (needsApproval && !approverId) {
+        // The error does not repeat the difference; a recount or a manager settles it
+        throw new ForbiddenException({
+          code: 'VARIANCE_APPROVAL_REQUIRED',
+          message: 'Counted cash does not match. Recount, or ask a manager to approve.',
+        });
+      }
+      if (needsApproval && !params.input.notes) {
+        throw new BadRequestException({
+          code: 'VARIANCE_REASON_REQUIRED',
+          message: 'Enter a reason for the cash difference',
+        });
+      }
       const updated = await tx.registerShift.update({
         where: { id: shift.id },
         data: {
@@ -194,6 +261,7 @@ export class ShiftsService {
           closedById: params.actorUserId,
           actualCashMinor: actualMinor,
           varianceMinor,
+          varianceApprovedBy: needsApproval ? approverId : null,
           notes: params.input.notes ?? shift.notes,
           closedAt: new Date(),
         },
@@ -205,9 +273,10 @@ export class ShiftsService {
           entityType: 'RegisterShift',
           entityId: shift.id,
           metadata: {
-            expectedCashMinor: Number(shift.expectedCashMinor),
+            expectedCashMinor: Number(expectedCashMinor),
             actualCashMinor: Number(actualMinor),
             varianceMinor: Number(varianceMinor),
+            varianceApprovedBy: needsApproval ? approverId : null,
           },
         },
       });

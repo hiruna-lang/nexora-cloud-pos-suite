@@ -35,7 +35,7 @@ describeLive('Products 06 (Mobile), 12 (Auto Parts), 13 (Bookshop) & 14 (Cosmeti
   const inventoryService = new InventoryService(idempotency);
   const salesService = new SalesService(idempotency, inventoryService);
   const returnsService = new ReturnsService(idempotency, inventoryService);
-  const shiftsService = new ShiftsService();
+  const shiftsService = new ShiftsService(new CryptoService());
   const mobileService = new MobileService(idempotency, inventoryService);
   const autoPartsService = new AutoPartsService();
   const bookshopService = new BookshopService();
@@ -49,7 +49,9 @@ describeLive('Products 06 (Mobile), 12 (Auto Parts), 13 (Bookshop) & 14 (Cosmeti
     const branch = await db.branch.findFirstOrThrow({
       include: { warehouses: true, terminals: true },
     });
-    const userRow = await db.user.findFirstOrThrow({ where: { isActive: true } });
+    const userRow = await db.user.findFirstOrThrow({
+      where: { isActive: true, roles: { some: { role: { code: 'BRANCH_MANAGER' } } } },
+    });
     const uom = await db.unitOfMeasure.findFirstOrThrow();
     const supplier = await db.supplier.findFirstOrThrow();
 

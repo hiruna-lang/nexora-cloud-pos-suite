@@ -1,7 +1,8 @@
 import { Controller, Get, Header, Query, Req } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { PERMISSIONS } from '@nexora/permissions';
-import { RequireModules, RequirePermissions } from '../../common/decorators/auth.decorators';
+import type { AuthenticatedUser } from '@nexora/types';
+import { CurrentUser, RequireModules, RequirePermissions } from '../../common/decorators/auth.decorators';
 import type { TenantScopedRequest } from '../../common/guards/tenant-resolution.guard';
 import { ReportsService } from './reports.service';
 
@@ -15,12 +16,14 @@ export class ReportsController {
   @RequirePermissions(PERMISSIONS.REPORTS_READ)
   salesSummary(
     @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
     @Query('branchId') branchId?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
   ) {
     return this.reportsService.getSalesSummary({
       db: req.tenantDb!,
+      branchIds: user.branchIds,
       branchId,
       from,
       to,
@@ -29,8 +32,12 @@ export class ReportsController {
 
   @Get('stock-valuation')
   @RequirePermissions(PERMISSIONS.REPORTS_READ)
-  stockValuation(@Req() req: TenantScopedRequest, @Query('warehouseId') warehouseId?: string) {
-    return this.reportsService.getStockValuation(req.tenantDb!, warehouseId);
+  stockValuation(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('warehouseId') warehouseId?: string,
+  ) {
+    return this.reportsService.getStockValuation(req.tenantDb!, user.branchIds, warehouseId);
   }
 
   @Get('sales-export.csv')
@@ -39,12 +46,14 @@ export class ReportsController {
   @Header('Content-Disposition', 'attachment; filename="nexora-sales-export.csv"')
   exportCsv(
     @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
     @Query('branchId') branchId?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
   ) {
     return this.reportsService.exportSalesCsv({
       db: req.tenantDb!,
+      branchIds: user.branchIds,
       branchId,
       from,
       to,

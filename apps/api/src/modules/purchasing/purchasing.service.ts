@@ -250,10 +250,17 @@ export class PurchasingService {
     });
   }
 
-  async listGoodsReceipts(db: TenantPrismaClient, page: number, pageSize: number) {
+  async listGoodsReceipts(
+    db: TenantPrismaClient,
+    branchIds: string[],
+    page: number,
+    pageSize: number,
+  ) {
+    const where = { warehouse: { branchId: { in: branchIds } } };
     const [total, items] = await Promise.all([
-      db.goodsReceipt.count(),
+      db.goodsReceipt.count({ where }),
       db.goodsReceipt.findMany({
+        where,
         skip: (page - 1) * pageSize,
         take: pageSize,
         include: {

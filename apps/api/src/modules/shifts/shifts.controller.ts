@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { PERMISSIONS } from '@nexora/permissions';
+import { hasAllPermissions, PERMISSIONS } from '@nexora/permissions';
 import type { AuthenticatedUser } from '@nexora/types';
 import {
   closeShiftSchema,
@@ -28,8 +28,12 @@ export class ShiftsController {
 
   @Get()
   @RequirePermissions(PERMISSIONS.SHIFT_OPEN)
-  list(@Req() req: TenantScopedRequest, @Query('branchId') branchId?: string) {
-    return this.shiftsService.listShifts(req.tenantDb!, branchId);
+  list(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.shiftsService.listShifts(req.tenantDb!, user.branchIds, branchId);
   }
 
   @Post('open')
@@ -49,12 +53,13 @@ export class ShiftsController {
 
   @Post(':shiftId/cash-movements')
   @RequirePermissions(PERMISSIONS.SHIFT_CASH_MOVE)
-  cashMovement(
+  async cashMovement(
     @Req() req: TenantScopedRequest,
     @CurrentUser() user: AuthenticatedUser,
     @Param('shiftId') shiftId: string,
     @Body(new ZodValidationPipe(shiftCashMovementSchema)) body: ShiftCashMovementInput,
   ) {
+    await this.shiftsService.assertShiftAccess(req.tenantDb!, user.branchIds, shiftId);
     return this.shiftsService.recordCashMovement({
       db: req.tenantDb!,
       shiftId,
@@ -65,23 +70,30 @@ export class ShiftsController {
 
   @Get(':shiftId/report')
   @RequirePermissions(PERMISSIONS.SHIFT_OPEN)
-  report(@Req() req: TenantScopedRequest, @Param('shiftId') shiftId: string) {
+  async report(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('shiftId') shiftId: string,
+  ) {
+    await this.shiftsService.assertShiftAccess(req.tenantDb!, user.branchIds, shiftId);
     return this.shiftsService.getReportSnapshot(req.tenantDb!, shiftId);
   }
 
   @Post(':shiftId/close')
   @RequirePermissions(PERMISSIONS.SHIFT_CLOSE)
-  close(
+  async close(
     @Req() req: TenantScopedRequest,
     @CurrentUser() user: AuthenticatedUser,
     @Param('shiftId') shiftId: string,
     @Body(new ZodValidationPipe(closeShiftSchema)) body: CloseShiftInput,
   ) {
+    await this.shiftsService.assertShiftAccess(req.tenantDb!, user.branchIds, shiftId);
     return this.shiftsService.closeShift({
       db: req.tenantDb!,
       shiftId,
       input: body,
       actorUserId: user.id,
+      canApproveVariance: hasAllPermissions(user.permissions, [PERMISSIONS.SHIFT_APPROVE_VARIANCE]),
     });
   }
 }

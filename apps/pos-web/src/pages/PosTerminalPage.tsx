@@ -20,6 +20,8 @@ import {
 } from '@nexora/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Barcode, CreditCard, Pause, Printer, Search, Trash2 } from 'lucide-react';
+import { HeldBillsButton } from '../components/HeldBills';
+import { useSaleQuote } from '../lib/useSaleQuote';
 import { useSession } from '../context/SessionContext';
 import { apiFetch, ApiError, generateIdempotencyKey } from '../lib/api';
 
@@ -166,7 +168,7 @@ export function PosTerminalPage(): React.JSX.Element {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [cart.length, openShift]);
 
-  const totals = React.useMemo(
+  const listTotals = React.useMemo(
     () =>
       calculateSaleTotals({
         lines: cart.map((line) => ({
@@ -184,6 +186,48 @@ export function PosTerminalPage(): React.JSX.Element {
     [cart, serviceChargeBps],
   );
 
+  const [heldSaleId, setHeldSaleId] = React.useState<string | null>(null);
+  const [split, setSplit] = React.useState({ method: '' as PaymentMethod | '', amount: '', ref: '' });
+  React.useEffect(() => {
+    // An emptied cart is no longer the resumed bill
+    if (cart.length === 0) setHeldSaleId(null);
+  }, [cart.length]);
+
+  const cartLines = cart.map((line) => ({
+    variantId: line.variantId,
+    quantityDecimal: String(line.quantity),
+    discount:
+      line.discountPercentBps > 0
+        ? { type: 'PERCENT_BPS', rateBps: line.discountPercentBps }
+        : { type: 'NONE' },
+  }));
+  // The server owns the total: promotions and customer prices are not known to the browser
+  const quote = useSaleQuote(
+    cart.length > 0 && activeBranch
+      ? {
+          branchId: activeBranch.id,
+          customerId: customerId || undefined,
+          couponCode: couponCode.trim() || undefined,
+          serviceChargeBps,
+          lines: cartLines,
+        }
+      : null,
+  );
+  const totals = quote.totals ?? listTotals;
+
+  const splitMinor = React.useMemo(() => {
+    if (!split.method || !split.amount.trim()) return 0;
+    try {
+      return parseMajorToMinor(split.amount);
+    } catch {
+      return -1;
+    }
+  }, [split]);
+  const splitValid =
+    !split.method ||
+    (splitMinor > 0 && splitMinor < totals.grandTotalMinor && split.method !== paymentMethod);
+  const dueMinor = totals.grandTotalMinor - Math.max(0, splitMinor);
+
   const checkoutMutation = useMutation({
     mutationFn: async (opts: { holdOnly: boolean }) => {
       if (!activeBranch || !activeWarehouseId || !activeTerminalId || !openShift) {
@@ -192,7 +236,7 @@ export function PosTerminalPage(): React.JSX.Element {
       const tenderedMinor =
         paymentMethod === 'CASH' && tenderedMajor.trim()
           ? parseMajorToMinor(tenderedMajor)
-          : totals.grandTotalMinor;
+          : totals.grandTotalMinor - splitMinor;
 
       return apiFetch<{
         replayed: boolean;
@@ -209,25 +253,28 @@ export function PosTerminalPage(): React.JSX.Element {
           couponCode: couponCode.trim() || undefined,
           applyPromotions: true,
           holdOnly: opts.holdOnly,
+          resumesHeldSaleId: heldSaleId ?? undefined,
           serviceChargeBps,
-          lines: cart.map((line) => ({
-            variantId: line.variantId,
-            quantityDecimal: String(line.quantity),
-            discount:
-              line.discountPercentBps > 0
-                ? { type: 'PERCENT_BPS', rateBps: line.discountPercentBps }
-                : { type: 'NONE' },
-          })),
+          lines: cartLines,
           payments: opts.holdOnly
             ? []
             : [
                 {
                   method: paymentMethod,
-                  amountMinor: totals.grandTotalMinor,
+                  amountMinor: totals.grandTotalMinor - splitMinor,
                   tenderedMinor: paymentMethod === 'CASH' ? tenderedMinor : undefined,
                   referenceNo: paymentRef.trim() || undefined,
                   voucherCode: paymentMethod === 'GIFT_VOUCHER' ? voucherCode.trim() || undefined : undefined,
                 },
+                ...(split.method && splitMinor > 0
+                  ? [
+                      {
+                        method: split.method,
+                        amountMinor: splitMinor,
+                        referenceNo: split.ref.trim() || undefined,
+                      },
+                    ]
+                  : []),
               ],
         }),
       });
@@ -235,6 +282,7 @@ export function PosTerminalPage(): React.JSX.Element {
     onSuccess: async (res, vars) => {
       setErrorBanner(null);
       setCart([]);
+      setSplit({ method: '', amount: '', ref: '' });
       setTenderedMajor('');
       setPaymentRef('');
       setCouponCode('');
@@ -256,21 +304,22 @@ export function PosTerminalPage(): React.JSX.Element {
     },
     onError: (err) => {
       setErrorBanner(err instanceof Error ? err.message : 'Checkout failed. Sale NOT confirmed.');
+      void quote.refetch();
     },
   });
 
   const currency = session?.tenant.currencyCode ?? 'LKR';
   const parsedTendered = React.useMemo(() => {
     try {
-      return tenderedMajor.trim() ? parseMajorToMinor(tenderedMajor) : totals.grandTotalMinor;
+      return tenderedMajor.trim() ? parseMajorToMinor(tenderedMajor) : dueMinor;
     } catch {
       return 0;
     }
-  }, [tenderedMajor, totals.grandTotalMinor]);
+  }, [tenderedMajor, dueMinor]);
 
   const cashChangeMinor =
     paymentMethod === 'CASH'
-      ? calculateCashChangeMinor(parsedTendered, totals.grandTotalMinor)
+      ? calculateCashChangeMinor(parsedTendered, dueMinor)
       : 0;
 
   return (
@@ -282,6 +331,11 @@ export function PosTerminalPage(): React.JSX.Element {
       ) : null}
 
       {errorBanner ? <Alert tone="danger">{errorBanner}</Alert> : null}
+      {quote.error ? (
+        <Alert tone="danger">
+          The server could not confirm the total: {quote.error.message}
+        </Alert>
+      ) : null}
 
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 min-h-0">
         {/* Left 7 Cols: Barcode + Catalogue Grid */}
@@ -357,6 +411,25 @@ export function PosTerminalPage(): React.JSX.Element {
         <Card className="lg:col-span-5 flex flex-col min-h-0">
           <CardHeader>
             <CardTitle>Active Bill ({cart.length} items)</CardTitle>
+            <HeldBillsButton
+              disabled={cart.length > 0}
+              onResume={(sale) => {
+                setHeldSaleId(sale.id);
+                setCustomerId(sale.customerId ?? '');
+                setCart(
+                  sale.lines.map((l) => ({
+                    variantId: l.variantId,
+                    sku: l.skuSnapshot,
+                    name: l.itemNameSnapshot,
+                    unitPriceMinor: l.unitPriceMinor,
+                    quantity: Number(l.quantity),
+                    discountPercentBps: 0,
+                    taxRateBps: 0,
+                    taxInclusive: false,
+                  })),
+                );
+              }}
+            />
             {cart.length > 0 ? (
               <Button variant="ghost" size="sm" onClick={() => setCart([])}>
                 Clear
@@ -459,6 +532,14 @@ export function PosTerminalPage(): React.JSX.Element {
                 {formatCurrencyMinor(totals.grossSubtotalMinor, currency)}
               </span>
             </div>
+            {totals.totalDiscountMinor > 0 ? (
+              <div className="flex justify-between">
+                <span className="text-slate-600">Discounts & promotions</span>
+                <span className="font-medium tabular-nums">
+                  -{formatCurrencyMinor(totals.totalDiscountMinor, currency)}
+                </span>
+              </div>
+            ) : null}
             <div className="flex justify-between">
               <span className="text-slate-600">Tax</span>
               <span className="font-medium tabular-nums">
@@ -522,7 +603,7 @@ export function PosTerminalPage(): React.JSX.Element {
             </Button>
             <Button
               variant="secondary"
-              disabled={checkoutMutation.isPending}
+              disabled={checkoutMutation.isPending || !quote.ready || !splitValid}
               onClick={() => checkoutMutation.mutate({ holdOnly: false })}
             >
               {checkoutMutation.isPending ? 'Confirming on Server...' : 'Confirm & Complete Sale'}
@@ -605,6 +686,54 @@ export function PosTerminalPage(): React.JSX.Element {
               />
             </div>
           )}
+
+          <div className="grid grid-cols-3 gap-2 border-t border-slate-200 pt-3">
+            <div>
+              <Label htmlFor="splitMethod">Split with</Label>
+              <select
+                id="splitMethod"
+                className="h-9 w-full rounded border border-slate-300 bg-white px-2 text-sm"
+                value={split.method}
+                onChange={(e) =>
+                  setSplit((s) => ({ ...s, method: e.target.value as PaymentMethod | '' }))
+                }
+              >
+                <option value="">No split</option>
+                {(['CASH', 'CARD', 'LANKA_QR', 'BANK_TRANSFER'] as PaymentMethod[])
+                  .filter((m) => m !== paymentMethod)
+                  .map((m) => (
+                    <option key={m} value={m}>
+                      {m.replace('_', ' ')}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            {split.method ? (
+              <>
+                <div>
+                  <Label htmlFor="splitAmount">Amount ({currency})</Label>
+                  <Input
+                    id="splitAmount"
+                    value={split.amount}
+                    onChange={(e) => setSplit((s) => ({ ...s, amount: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="splitRef">Reference</Label>
+                  <Input
+                    id="splitRef"
+                    value={split.ref}
+                    onChange={(e) => setSplit((s) => ({ ...s, ref: e.target.value }))}
+                  />
+                </div>
+                <p className="col-span-3 text-xs text-slate-600">
+                  {splitValid
+                    ? `${paymentMethod.replace('_', ' ')} pays ${formatCurrencyMinor(dueMinor, currency)}`
+                    : 'Enter a split amount below the total, with a different payment method.'}
+                </p>
+              </>
+            ) : null}
+          </div>
         </div>
       </Modal>
 

@@ -14,7 +14,9 @@ import type {
   CreateSalonResourceInput,
   UpsertSalonServiceInput,
 } from '@nexora/validation';
+import { nextDocumentNumber } from '../../../common/documents/document-number';
 import { serializeSafeJson } from '../../../common/filters/global-exception.filter';
+import { applyScheduledPrices } from '../../../common/pricing/scheduled-price';
 import { IdempotencyService } from '../../../common/idempotency/idempotency.service';
 import { InventoryService } from '../../inventory/inventory.service';
 
@@ -272,7 +274,7 @@ export class SalonService {
               ...params.input.retailLines.map((r) => r.variantId),
             ]),
           );
-          const [variants, serviceConfigs, settings] = await Promise.all([
+          const [baseVariants, serviceConfigs, settings] = await Promise.all([
             tx.productVariant.findMany({
               where: { id: { in: allVariantIds } },
               include: { product: true },
@@ -282,6 +284,11 @@ export class SalonService {
             }),
             tx.tenantSettings.findFirst(),
           ]);
+          const variants = await applyScheduledPrices(
+            tx,
+            { warehouseId: params.input.warehouseId },
+            baseVariants,
+          );
 
           const varMap = new Map(variants.map((v) => [v.id, v]));
           const svcMap = new Map(serviceConfigs.map((s) => [s.variantId, s]));
@@ -400,7 +407,11 @@ export class SalonService {
 
           const seq = Date.now().toString(36).toUpperCase();
           const saleNumber = `SLN-${seq}`;
-          const invoiceNumber = `${settings?.invoicePrefix ?? 'INV'}-SLN-${seq}`;
+          const invoiceNumber = await nextDocumentNumber(
+            tx,
+            'INVOICE',
+            `${settings?.invoicePrefix ?? 'INV'}-SLN-${seq}`,
+          );
 
           const sale = await tx.sale.create({
             data: {

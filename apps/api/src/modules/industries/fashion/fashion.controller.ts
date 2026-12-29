@@ -118,8 +118,12 @@ export class FashionController {
 
   @Get('reservations')
   @RequirePermissions(PERMISSIONS.SALES_READ)
-  listReservations(@Req() req: TenantScopedRequest, @Query('branchId') branchId?: string) {
-    return this.fashionService.listProductReservations(req.tenantDb!, branchId);
+  listReservations(
+    @Req() req: TenantScopedRequest,
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.fashionService.listProductReservations(req.tenantDb!, branchId ? [branchId] : user.branchIds);
   }
 
   @Post('reservations')

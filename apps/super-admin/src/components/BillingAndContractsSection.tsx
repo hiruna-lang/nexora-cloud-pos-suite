@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { formatCurrencyMinor, parseMajorToMinor } from '@nexora/money';
+import { formatCurrencyMinor, formatMinorToDecimal, parseMajorToMinor } from '@nexora/money';
 import { formatSriLankaDate } from '@nexora/utilities';
 import {
   Alert,
@@ -16,6 +16,7 @@ import {
 } from '@nexora/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { adminFetch } from '../lib/adminApi';
+import { CreditInvoiceButton, LifecycleSweepButton, SubscriptionActions } from './CommercialActions';
 
 interface ClientSummary {
   id: string;
@@ -59,6 +60,8 @@ export function SubscriptionsAndContractsSection(): React.JSX.Element {
           setupFeeMinor: number;
           annualHostingMinor: number;
           annualMaintMinor: number;
+          recurringFeeMinor: number | null;
+          billingPeriod: 'MONTHLY' | 'ANNUAL';
           renewalDate: string;
           gracePeriodDays: number;
           status: string;
@@ -73,6 +76,8 @@ export function SubscriptionsAndContractsSection(): React.JSX.Element {
         Array<{
           id: string;
           contractRef: string;
+          version: number;
+          status: string;
           effectiveFrom: string;
           documentUrl?: string | null;
           termsSummary?: string | null;
@@ -134,7 +139,8 @@ export function SubscriptionsAndContractsSection(): React.JSX.Element {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-base font-bold text-slate-900">Subscriptions, Annual Renewals & Contracts</h1>
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2">
+          <LifecycleSweepButton />
           <Button size="sm" variant="outline" onClick={() => setContractModal(true)}>
             + Register Contract
           </Button>
@@ -161,9 +167,10 @@ export function SubscriptionsAndContractsSection(): React.JSX.Element {
                 <th className="px-3 py-2">Client</th>
                 <th className="px-3 py-2">Plan</th>
                 <th className="px-3 py-2 text-right">Setup</th>
-                <th className="px-3 py-2 text-right">Annual Hosting + Maint</th>
+                <th className="px-3 py-2 text-right">Recurring Fee</th>
                 <th className="px-3 py-2">Renewal Date</th>
                 <th className="px-3 py-2">Status</th>
+                <th className="px-3 py-2 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y text-xs">
@@ -177,11 +184,18 @@ export function SubscriptionsAndContractsSection(): React.JSX.Element {
                     {formatCurrencyMinor(s.setupFeeMinor, 'LKR')}
                   </td>
                   <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                    {formatCurrencyMinor(s.annualHostingMinor + s.annualMaintMinor, 'LKR')}
+                    {formatCurrencyMinor(
+                      s.recurringFeeMinor ?? s.annualHostingMinor + s.annualMaintMinor,
+                      'LKR',
+                    )}{' '}
+                    / {s.billingPeriod === 'MONTHLY' ? 'month' : 'year'}
                   </td>
                   <td className="px-3 py-2">{formatSriLankaDate(s.renewalDate)}</td>
                   <td className="px-3 py-2">
                     <Badge tone={s.status === 'ACTIVE' ? 'success' : 'warning'}>{s.status}</Badge>
+                  </td>
+                  <td className="px-3 py-2 text-right">
+                    <SubscriptionActions sub={s} />
                   </td>
                 </tr>
               ))}
@@ -200,6 +214,7 @@ export function SubscriptionsAndContractsSection(): React.JSX.Element {
               <tr>
                 <th className="px-3 py-2">Contract Ref</th>
                 <th className="px-3 py-2">Client</th>
+                <th className="px-3 py-2">Version</th>
                 <th className="px-3 py-2">Effective</th>
                 <th className="px-3 py-2">Summary / Document</th>
               </tr>
@@ -209,6 +224,10 @@ export function SubscriptionsAndContractsSection(): React.JSX.Element {
                 <tr key={c.id}>
                   <td className="px-3 py-2 font-mono">{c.contractRef}</td>
                   <td className="px-3 py-2 font-medium">{c.client.businessName}</td>
+                  <td className="px-3 py-2">
+                    v{c.version}{' '}
+                    <Badge tone={c.status === 'ACTIVE' ? 'success' : 'neutral'}>{c.status}</Badge>
+                  </td>
                   <td className="px-3 py-2">{formatSriLankaDate(c.effectiveFrom)}</td>
                   <td className="px-3 py-2">
                     {c.termsSummary ?? '—'}{' '}
@@ -320,7 +339,12 @@ export function SubscriptionsAndContractsSection(): React.JSX.Element {
 export function NexoraInvoicesSection(): React.JSX.Element {
   const qc = useQueryClient();
   const [invModal, setInvModal] = React.useState(false);
-  const [payInv, setPayInv] = React.useState<{ id: string; invoiceNumber: string; remainingMinor: number } | null>(null);
+  const [payInv, setPayInv] = React.useState<{
+    id: string;
+    invoiceNumber: string;
+    remainingMinor: number;
+    idempotencyKey: string;
+  } | null>(null);
   const [feedback, setFeedback] = React.useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
   const [invForm, setInvForm] = React.useState({ clientId: '', description: '', amountMajor: '60000.00', dueDays: '14' });
   const [payForm, setPayForm] = React.useState({ amountMajor: '', method: 'BANK_TRANSFER' as const, referenceNo: '' });
@@ -339,6 +363,7 @@ export function NexoraInvoicesSection(): React.JSX.Element {
           description: string;
           amountMinor: number;
           paidMinor: number;
+          creditedMinor: number;
           dueDate: string;
           status: string;
           client: { referenceCode: string; businessName: string };
@@ -379,6 +404,7 @@ export function NexoraInvoicesSection(): React.JSX.Element {
           amountMinor: parseMajorToMinor(payForm.amountMajor),
           method: payForm.method,
           referenceNo: payForm.referenceNo.trim() || undefined,
+          idempotencyKey: payInv.idempotencyKey,
         }),
       });
     },
@@ -410,6 +436,7 @@ export function NexoraInvoicesSection(): React.JSX.Element {
             <th className="px-3 py-2">Description</th>
             <th className="px-3 py-2 text-right">Amount</th>
             <th className="px-3 py-2 text-right">Paid</th>
+            <th className="px-3 py-2 text-right">Credited</th>
             <th className="px-3 py-2">Due</th>
             <th className="px-3 py-2">Status</th>
             <th className="px-3 py-2 text-right">Action</th>
@@ -417,7 +444,7 @@ export function NexoraInvoicesSection(): React.JSX.Element {
         </thead>
         <tbody className="divide-y text-xs">
           {(invoicesQuery.data ?? []).map((inv) => {
-            const rem = inv.amountMinor - inv.paidMinor;
+            const rem = inv.amountMinor - inv.paidMinor - inv.creditedMinor;
             return (
               <tr key={inv.id}>
                 <td className="px-3 py-2 font-mono">{inv.invoiceNumber}</td>
@@ -429,22 +456,33 @@ export function NexoraInvoicesSection(): React.JSX.Element {
                 <td className="px-3 py-2 text-right tabular-nums">
                   {formatCurrencyMinor(inv.paidMinor, 'LKR')}
                 </td>
+                <td className="px-3 py-2 text-right tabular-nums">
+                  {formatCurrencyMinor(inv.creditedMinor, 'LKR')}
+                </td>
                 <td className="px-3 py-2">{formatSriLankaDate(inv.dueDate)}</td>
                 <td className="px-3 py-2">
                   <Badge tone={inv.status === 'PAID' ? 'success' : 'warning'}>{inv.status}</Badge>
                 </td>
                 <td className="px-3 py-2 text-right">
                   {rem > 0 && inv.status !== 'VOIDED' ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setPayInv({ id: inv.id, invoiceNumber: inv.invoiceNumber, remainingMinor: rem });
-                        setPayForm((p) => ({ ...p, amountMajor: (rem / 100).toFixed(2) }));
-                      }}
-                    >
-                      Record Payment
-                    </Button>
+                    <span className="space-x-1 whitespace-nowrap">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setPayInv({
+                            id: inv.id,
+                            invoiceNumber: inv.invoiceNumber,
+                            remainingMinor: rem,
+                            idempotencyKey: `pay-${crypto.randomUUID()}`,
+                          });
+                          setPayForm((p) => ({ ...p, amountMajor: formatMinorToDecimal(rem) }));
+                        }}
+                      >
+                        Record Payment
+                      </Button>
+                      <CreditInvoiceButton invoiceId={inv.id} outstandingMinor={rem} />
+                    </span>
                   ) : (
                     'Settled'
                   )}

@@ -25,6 +25,7 @@ import type {
   SetCustomerPriceInput,
 } from '@nexora/validation';
 import { serializeSafeJson } from '../../../common/filters/global-exception.filter';
+import { applyScheduledPrices } from '../../../common/pricing/scheduled-price';
 import { IdempotencyService } from '../../../common/idempotency/idempotency.service';
 import { InventoryService } from '../../inventory/inventory.service';
 import { parseXlsxBase64Rows } from './xlsx-parser';
@@ -428,7 +429,7 @@ export class RetailService {
   async evaluatePromotions(db: TenantPrismaClient, input: EvaluatePromotionsInput) {
     const now = new Date();
     const variantIds = Array.from(new Set(input.lines.map((l) => l.variantId)));
-    const [variants, customerPrices, promotions] = await Promise.all([
+    const [baseVariants, customerPrices, promotions] = await Promise.all([
       db.productVariant.findMany({
         where: { id: { in: variantIds }, isActive: true },
         include: { product: { include: { collection: true } } },
@@ -448,6 +449,9 @@ export class RetailService {
       }),
     ]);
 
+    const variants = input.branchId
+      ? await applyScheduledPrices(db, { branchId: input.branchId }, baseVariants, now)
+      : baseVariants;
     const variantMap = new Map(variants.map((v) => [v.id, v]));
     const custPriceMap = new Map(customerPrices.map((cp) => [cp.variantId, Number(cp.priceMinor)]));
     const couponUpper = input.couponCode?.trim().toUpperCase();

@@ -15,8 +15,12 @@ import {
   Modal,
 } from '@nexora/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { DocumentPrintButton } from '../../components/DocumentTemplates';
 import { useSession } from '../../context/SessionContext';
 import { apiFetch, generateIdempotencyKey } from '../../lib/api';
+import { QuickForm } from '../../components/QuickForm';
+import { DeliveryActions, type TradeOrder } from './DeliveryActions';
+import { Warranties } from './Warranties';
 
 export function TradeOrdersPage(): React.JSX.Element {
   const { session, activeBranch, activeWarehouseId } = useSession();
@@ -26,13 +30,18 @@ export function TradeOrdersPage(): React.JSX.Element {
   const [feedback, setFeedback] = React.useState<{ tone: 'success' | 'danger'; text: string } | null>(
     null,
   );
-  const [qtForm, setQtForm] = React.useState({
-    customerId: '',
+  const emptyLine = {
     variantId: '',
-    quantityDecimal: '2.5',
-    unitCode: 'BOX',
-    conversionFactorDecimal: '12',
-  });
+    quantityDecimal: '1',
+    unitCode: 'EA',
+    conversionFactorDecimal: '1',
+  };
+  const [qtForm, setQtForm] = React.useState({ customerId: '', lines: [emptyLine] });
+  const setLine = (index: number, change: Partial<typeof emptyLine>) =>
+    setQtForm((f) => ({
+      ...f,
+      lines: f.lines.map((l, i) => (i === index ? { ...l, ...change } : l)),
+    }));
 
   const quotationsQuery = useQuery({
     queryKey: ['trade-quotations', activeBranch?.id],
@@ -55,15 +64,13 @@ export function TradeOrdersPage(): React.JSX.Element {
     queryKey: ['trade-orders', activeBranch?.id],
     queryFn: () =>
       apiFetch<
-        Array<{
-          id: string;
-          orderNumber: string;
-          customerPoRef?: string | null;
-          status: string;
-          grandTotalMinor: number;
-          customer: { name: string };
-          deliveryNotes: Array<{ id: string; deliveryNumber: string; invoicedSaleId?: string | null }>;
-        }>
+        Array<
+          TradeOrder & {
+            customerPoRef?: string | null;
+            grandTotalMinor: number;
+            customer: { name: string };
+          }
+        >
       >(`/trade/orders?branchId=${activeBranch?.id ?? ''}`),
     enabled: Boolean(activeBranch?.id),
   });
@@ -107,18 +114,17 @@ export function TradeOrdersPage(): React.JSX.Element {
         body: JSON.stringify({
           branchId: activeBranch?.id,
           customerId: qtForm.customerId || customersQuery.data?.items[0]?.id,
-          lines: [
-            {
-              variantId: qtForm.variantId,
-              quantityDecimal: qtForm.quantityDecimal.trim(),
-              unitCode: qtForm.unitCode.trim(),
-              conversionFactorDecimal: qtForm.conversionFactorDecimal.trim(),
-            },
-          ],
+          lines: qtForm.lines.map((l) => ({
+            variantId: l.variantId,
+            quantityDecimal: l.quantityDecimal.trim(),
+            unitCode: l.unitCode.trim(),
+            conversionFactorDecimal: l.conversionFactorDecimal.trim(),
+          })),
         }),
       }),
     onSuccess: async () => {
       setQtModal(false);
+      setQtForm({ customerId: '', lines: [emptyLine] });
       setFeedback({ tone: 'success', text: 'Quotation created with base-unit conversion factor.' });
       await qc.invalidateQueries({ queryKey: ['trade-quotations'] });
     },
@@ -128,19 +134,6 @@ export function TradeOrdersPage(): React.JSX.Element {
   const approveQtMutation = useMutation({
     mutationFn: (id: string) => apiFetch(`/trade/quotations/${id}/approve`, { method: 'POST' }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['trade-quotations'] }),
-  });
-
-  const convertQtMutation = useMutation({
-    mutationFn: (id: string) =>
-      apiFetch(`/trade/quotations/${id}/convert`, {
-        method: 'POST',
-        body: JSON.stringify({ warehouseId: activeWarehouseId, reserveStock: true }),
-      }),
-    onSuccess: async () => {
-      setFeedback({ tone: 'success', text: 'Quotation converted to Sales Order with stock reservation.' });
-      await qc.invalidateQueries({ queryKey: ['trade-quotations'] });
-      await qc.invalidateQueries({ queryKey: ['trade-orders'] });
-    },
     onError: (e) => setFeedback({ tone: 'danger', text: e instanceof Error ? e.message : 'Failed' }),
   });
 
@@ -156,7 +149,7 @@ export function TradeOrdersPage(): React.JSX.Element {
       </div>
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="space-y-4">
         <Card>
           <CardHeader><CardTitle>Quotations (Approval → Sales Order)</CardTitle></CardHeader>
           <CardContent className="p-0">
@@ -180,15 +173,34 @@ export function TradeOrdersPage(): React.JSX.Element {
                     </td>
                     <td className="px-3 py-2"><Badge>{q.status}</Badge></td>
                     <td className="px-3 py-2 text-right space-x-1">
+                      <DocumentPrintButton type="QUOTATION" id={q.id} />
                       {q.status === 'DRAFT' ? (
                         <Button size="sm" variant="outline" onClick={() => approveQtMutation.mutate(q.id)}>
                           Approve
                         </Button>
                       ) : null}
                       {q.status === 'APPROVED' ? (
-                        <Button size="sm" variant="secondary" onClick={() => convertQtMutation.mutate(q.id)}>
-                          Convert to SO
-                        </Button>
+                        <QuickForm
+                          label="Convert to SO"
+                          title={`Create Sales Order — ${q.quotationNumber}`}
+                          variant="secondary"
+                          path={`/trade/quotations/${q.id}/convert`}
+                          refreshKeys={['trade-quotations', 'trade-orders', 'trade-backorders']}
+                          fields={[
+                            { name: 'po', label: 'Customer PO number' },
+                            { name: 'date', label: 'Deliver on', type: 'date' },
+                            { name: 'route', label: 'Delivery route' },
+                          ]}
+                          toBody={(v) => ({
+                            warehouseId: activeWarehouseId,
+                            reserveStock: true,
+                            customerPoRef: v['po'] || undefined,
+                            deliveryDate: v['date']
+                              ? new Date(`${v['date']}T00:00:00+05:30`).toISOString()
+                              : undefined,
+                            routeLabel: v['route'] || undefined,
+                          })}
+                        />
                       ) : null}
                     </td>
                   </tr>
@@ -222,7 +234,9 @@ export function TradeOrdersPage(): React.JSX.Element {
                     <td className="px-3 py-2 text-right tabular-nums">
                       {formatCurrencyMinor(o.grandTotalMinor, currency)}
                     </td>
-                    <td className="px-3 py-2">{o.deliveryNotes.length} note(s)</td>
+                    <td className="px-3 py-2">
+                      <DeliveryActions order={o} />
+                    </td>
                     <td className="px-3 py-2"><Badge>{o.status}</Badge></td>
                   </tr>
                 ))}
@@ -264,7 +278,7 @@ export function TradeOrdersPage(): React.JSX.Element {
         </CardContent>
       </Card>
 
-      <Modal open={qtModal} title="Create Hardware / Wholesale Quotation" onClose={() => setQtModal(false)} footer={<><Button variant="outline" onClick={() => setQtModal(false)}>Cancel</Button><Button variant="secondary" disabled={!qtForm.variantId} onClick={() => createQtMutation.mutate()}>Create Quotation</Button></>}>
+      <Modal open={qtModal} title="Create Hardware / Wholesale Quotation" onClose={() => setQtModal(false)} footer={<><Button variant="outline" onClick={() => setQtModal(false)}>Cancel</Button><Button variant="secondary" disabled={createQtMutation.isPending || qtForm.lines.some((l) => !l.variantId)} onClick={() => createQtMutation.mutate()}>Create Quotation</Button></>}>
         <div className="space-y-3 text-xs">
           <div>
             <Label required>Contractor / Trade Customer</Label>
@@ -272,20 +286,78 @@ export function TradeOrdersPage(): React.JSX.Element {
               {(customersQuery.data?.items ?? []).map((c) => (<option key={c.id} value={c.id}>{c.name}</option>))}
             </select>
           </div>
-          <div>
-            <Label required>Material / Product</Label>
-            <select className="h-9 w-full rounded border border-slate-300 px-2 text-sm bg-white" value={qtForm.variantId} onChange={(e) => setQtForm((f) => ({ ...f, variantId: e.target.value }))}>
-              <option value="">Select item...</option>
-              {(productsQuery.data?.items ?? []).flatMap((p) => p.variants).map((v) => (
-                <option key={v.id} value={v.id}>{v.sku} — {v.name}</option>
-              ))}
-            </select>
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            <div><Label required>Quantity</Label><Input value={qtForm.quantityDecimal} onChange={(e) => setQtForm((f) => ({ ...f, quantityDecimal: e.target.value }))} /></div>
-            <div><Label required>Unit (BOX/BAG/M/FT)</Label><Input value={qtForm.unitCode} onChange={(e) => setQtForm((f) => ({ ...f, unitCode: e.target.value.toUpperCase() }))} /></div>
-            <div><Label required>Base Conversion Factor</Label><Input value={qtForm.conversionFactorDecimal} onChange={(e) => setQtForm((f) => ({ ...f, conversionFactorDecimal: e.target.value }))} /></div>
-          </div>
+          {qtForm.lines.map((line, i) => (
+            <div key={i} className="space-y-2 border-t border-slate-200 pt-2">
+              <Label htmlFor={`qt-item-${i}`} required>
+                Item {i + 1}
+              </Label>
+              <select
+                id={`qt-item-${i}`}
+                className="h-9 w-full rounded border border-slate-300 px-2 text-sm bg-white"
+                value={line.variantId}
+                onChange={(e) => setLine(i, { variantId: e.target.value })}
+              >
+                <option value="">Select item...</option>
+                {(productsQuery.data?.items ?? [])
+                  .flatMap((p) => p.variants)
+                  .map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.sku} — {v.name}
+                    </option>
+                  ))}
+              </select>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <Label htmlFor={`qt-qty-${i}`} required>
+                    Quantity
+                  </Label>
+                  <Input
+                    id={`qt-qty-${i}`}
+                    value={line.quantityDecimal}
+                    onChange={(e) => setLine(i, { quantityDecimal: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor={`qt-unit-${i}`} required>
+                    Unit (EA/BOX/BAG/M)
+                  </Label>
+                  <Input
+                    id={`qt-unit-${i}`}
+                    value={line.unitCode}
+                    onChange={(e) => setLine(i, { unitCode: e.target.value.toUpperCase() })}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor={`qt-factor-${i}`} required>
+                    Stock units in one
+                  </Label>
+                  <Input
+                    id={`qt-factor-${i}`}
+                    value={line.conversionFactorDecimal}
+                    onChange={(e) => setLine(i, { conversionFactorDecimal: e.target.value })}
+                  />
+                </div>
+              </div>
+              {qtForm.lines.length > 1 ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    setQtForm((f) => ({ ...f, lines: f.lines.filter((_, x) => x !== i) }))
+                  }
+                >
+                  Remove item
+                </Button>
+              ) : null}
+            </div>
+          ))}
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setQtForm((f) => ({ ...f, lines: [...f.lines, emptyLine] }))}
+          >
+            + Add item
+          </Button>
         </div>
       </Modal>
     </div>
@@ -355,7 +427,6 @@ export function TradeAccountsPage(): React.JSX.Element {
   const customersQuery = useQuery({
     queryKey: ['trade-customers-adv'],
     queryFn: () => apiFetch<{ items: Array<{ id: string; name: string }> }>('/customers?pageSize=100'),
-    enabled: advModal,
   });
 
   const recordAdvanceMutation = useMutation({
@@ -380,7 +451,13 @@ export function TradeAccountsPage(): React.JSX.Element {
     mutationFn: ({ id, status }: { id: string; status: 'CLEARED' | 'BOUNCED' }) =>
       apiFetch(`/trade/cheques/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['trade-cheques'] }),
+    onError: (e) => setFeedback({ tone: 'danger', text: e instanceof Error ? e.message : 'Failed' }),
   });
+
+  const customerOptions = (customersQuery.data?.items ?? []).map((c) => ({
+    value: c.id,
+    label: c.name,
+  }));
 
   return (
     <div className="space-y-4">
@@ -396,7 +473,26 @@ export function TradeAccountsPage(): React.JSX.Element {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card>
-          <CardHeader><CardTitle>Contractor & Project Accounts</CardTitle></CardHeader>
+          <CardHeader>
+            <CardTitle>Contractor & Project Accounts</CardTitle>
+            <QuickForm
+              label="New Project"
+              path="/trade/projects"
+              refreshKeys={['trade-projects']}
+              fields={[
+                { name: 'customerId', label: 'Contractor', required: true, options: customerOptions },
+                { name: 'name', label: 'Project name', required: true },
+                { name: 'site', label: 'Site address' },
+                { name: 'limit', label: `Credit limit (${currency})`, required: true, initial: '0.00' },
+              ]}
+              toBody={(v) => ({
+                customerId: v['customerId'],
+                projectName: v['name'],
+                siteAddress: v['site'] || undefined,
+                creditLimitMinor: parseMajorToMinor(v['limit'] ?? ''),
+              })}
+            />
+          </CardHeader>
           <CardContent className="p-0">
             <DataTable className="border-0 rounded-none">
               <thead className="bg-slate-50 border-b text-xs text-slate-600">
@@ -422,7 +518,28 @@ export function TradeAccountsPage(): React.JSX.Element {
         </Card>
 
         <Card>
-          <CardHeader><CardTitle>Cheque Register (Post-Dated & Settlement Tracking)</CardTitle></CardHeader>
+          <CardHeader>
+            <CardTitle>Cheque Register (Post-Dated & Settlement Tracking)</CardTitle>
+            <QuickForm
+              label="Record Cheque"
+              path="/trade/cheques"
+              refreshKeys={['trade-cheques']}
+              fields={[
+                { name: 'customerId', label: 'Customer', required: true, options: customerOptions },
+                { name: 'bank', label: 'Bank', required: true },
+                { name: 'number', label: 'Cheque number', required: true },
+                { name: 'amount', label: `Amount (${currency})`, required: true },
+                { name: 'date', label: 'Cheque date', type: 'date', required: true },
+              ]}
+              toBody={(v) => ({
+                customerId: v['customerId'],
+                bankName: v['bank'],
+                chequeNumber: v['number'],
+                amountMinor: parseMajorToMinor(v['amount'] ?? ''),
+                chequeDate: new Date(`${v['date']}T00:00:00+05:30`).toISOString(),
+              })}
+            />
+          </CardHeader>
           <CardContent className="p-0">
             <DataTable className="border-0 rounded-none">
               <thead className="bg-slate-50 border-b text-xs text-slate-600">
@@ -448,7 +565,12 @@ export function TradeAccountsPage(): React.JSX.Element {
                         <Button size="sm" variant="outline" onClick={() => chequeStatusMutation.mutate({ id: c.id, status: 'CLEARED' })}>
                           Mark Cleared
                         </Button>
-                      ) : '—'}
+                      ) : null}
+                      {c.status !== 'BOUNCED' ? (
+                        <Button size="sm" variant="ghost" onClick={() => chequeStatusMutation.mutate({ id: c.id, status: 'BOUNCED' })}>
+                          Bounced
+                        </Button>
+                      ) : null}
                     </td>
                   </tr>
                 ))}
@@ -515,6 +637,8 @@ export function TradeAccountsPage(): React.JSX.Element {
           </CardContent>
         </Card>
       </div>
+
+      <Warranties />
 
       <Modal open={advModal} title="Record Customer Advance Deposit" onClose={() => setAdvModal(false)} footer={<><Button variant="outline" onClick={() => setAdvModal(false)}>Cancel</Button><Button variant="secondary" onClick={() => recordAdvanceMutation.mutate()}>Save Advance</Button></>}>
         <div className="space-y-3 text-xs">
