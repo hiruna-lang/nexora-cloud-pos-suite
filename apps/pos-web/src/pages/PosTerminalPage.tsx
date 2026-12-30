@@ -124,6 +124,7 @@ export function PosTerminalPage(): React.JSX.Element {
       apiFetch<{
         items: Array<{ id: string; name: string; phone: string; loyaltyPoints: number }>;
       }>('/customers?pageSize=50'),
+    enabled: Boolean(session?.tenant.enabledModules.includes('core.customers')),
   });
 
   const addVariantToCart = React.useCallback((product: ProductItem, variant: ProductVariantRow) => {

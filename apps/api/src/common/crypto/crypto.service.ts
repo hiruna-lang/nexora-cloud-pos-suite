@@ -12,8 +12,50 @@ import { getEnv } from '../config/env';
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
+export interface AdminPosLaunchPayload {
+  editionCode: string;
+  adminUserId: string;
+  adminEmail: string;
+  profile: 'base';
+  expiresAt: number;
+}
+
 @Injectable()
 export class CryptoService {
+  private readonly adminPosLaunchTokens = new Map<string, AdminPosLaunchPayload>();
+
+  issueAdminPosLaunchToken(params: {
+    editionCode: string;
+    adminUserId: string;
+    adminEmail: string;
+    profile?: 'base';
+    ttlMs?: number;
+  }): string {
+    const now = Date.now();
+    for (const [k, v] of this.adminPosLaunchTokens.entries()) {
+      if (v.expiresAt <= now) {
+        this.adminPosLaunchTokens.delete(k);
+      }
+    }
+    const token = this.generateOpaqueToken(24);
+    this.adminPosLaunchTokens.set(token, {
+      editionCode: params.editionCode,
+      adminUserId: params.adminUserId,
+      adminEmail: params.adminEmail.toLowerCase(),
+      profile: params.profile ?? 'base',
+      expiresAt: now + (params.ttlMs ?? 60_000),
+    });
+    return token;
+  }
+
+  consumeAdminPosLaunchToken(rawToken: string): AdminPosLaunchPayload | null {
+    const key = rawToken.trim();
+    const payload = this.adminPosLaunchTokens.get(key);
+    if (!payload) return null;
+    this.adminPosLaunchTokens.delete(key);
+    if (payload.expiresAt <= Date.now()) return null;
+    return payload;
+  }
   async hashSecret(plain: string): Promise<string> {
     return hash(plain, {
       algorithm: Algorithm.Argon2id,

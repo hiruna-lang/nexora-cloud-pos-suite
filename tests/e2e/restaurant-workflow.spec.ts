@@ -106,8 +106,26 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
       page.getByText('SA-04 — Module Compatibility & Hybrid Dependency Validator'),
     ).toBeVisible();
 
-    // Open Clothing & Fashion POS Function Builder & Customer Login Provisioning Workbench
-    await page.getByRole('button', { name: 'Clothing & Fashion POS' }).click();
+    // Verify clicking Restaurant POS opens the actual Base Restaurant POS directly (no login screen, no Demo banner, no optional Inventory/Purchasing/Expenses)
+    const [basePosPage] = await Promise.all([
+      page.context().waitForEvent('page'),
+      page.locator('[data-edition="restaurant"]').getByRole('button', { name: /Restaurant POS/i }).click(),
+    ]);
+    await basePosPage.waitForLoadState('domcontentloaded');
+    await expect(basePosPage.getByRole('link', { name: 'POS Terminal' })).toBeVisible({ timeout: 15_000 });
+    await expect(basePosPage.getByRole('link', { name: 'Floor Plan & Tables' })).toBeVisible();
+    await expect(basePosPage.getByRole('link', { name: 'Products' })).toBeVisible();
+    await expect(basePosPage.getByRole('link', { name: 'Printers & Queue' })).toBeVisible();
+    await expect(basePosPage.getByRole('link', { name: 'Inventory Ledger' })).toHaveCount(0);
+    await expect(basePosPage.getByRole('link', { name: 'Purchasing & GRN' })).toHaveCount(0);
+    await expect(basePosPage.getByText('DEMO SANDBOX — WATERMARKED RECEIPTS')).toHaveCount(0);
+    await basePosPage.close();
+
+    // Verify Build POS & Login opens the Clothing & Fashion Function Builder workbench
+    await page
+      .locator('[data-edition="fashion"]')
+      .getByRole('button', { name: 'Build POS & Login' })
+      .click();
     await expect(
       page.getByText('Clothing & Fashion POS — POS Function Builder & Customer Login Provisioning'),
     ).toBeVisible();

@@ -2,7 +2,7 @@ import * as React from 'react';
 import type { ProductNavItem } from '@nexora/configuration';
 import type { AuthenticatedUser, FeatureModuleCode, ProductEditionCode } from '@nexora/types';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiFetch, ApiError } from '../lib/api';
+import { apiFetch, ApiError, consumeAdminLaunchOnce } from '../lib/api';
 
 export interface SessionBootstrap {
   user: AuthenticatedUser;
@@ -55,11 +55,33 @@ const SessionContext = React.createContext<SessionContextValue | null>(null);
 export function SessionProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   const queryClient = useQueryClient();
   const [selectedBranchId, setSelectedBranchId] = React.useState<string | null>(null);
+  const [launchPending, setLaunchPending] = React.useState<boolean>(() =>
+    Boolean(consumeAdminLaunchOnce()),
+  );
+
+  React.useEffect(() => {
+    const promise = consumeAdminLaunchOnce();
+    if (!promise) {
+      setLaunchPending(false);
+      return;
+    }
+    let active = true;
+    void promise.finally(() => {
+      if (active) {
+        setLaunchPending(false);
+        void queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [queryClient]);
 
   const sessionQuery = useQuery({
     queryKey: ['auth', 'me'],
     queryFn: () => apiFetch<SessionBootstrap>('/auth/me'),
     retry: false,
+    enabled: !launchPending,
   });
 
   const branchesQuery = useQuery({
@@ -102,7 +124,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }): Re
         activeWarehouseId,
         activeTerminalId,
         setActiveBranchId: setSelectedBranchId,
-        isLoading: sessionQuery.isLoading,
+        isLoading: launchPending || sessionQuery.isLoading,
         networkOffline,
         logout,
         refreshSession,

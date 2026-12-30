@@ -174,6 +174,19 @@ export class ControlPlaneController {
     return this.service.getProductBlueprint(editionCode);
   }
 
+  @Post('products/:editionCode/launch-base-pos')
+  @RequirePermissions(PERMISSIONS.CONTROL_DASHBOARD_READ)
+  launchBasePos(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('editionCode') editionCode: string,
+  ) {
+    return this.service.createBasePosLaunchUrl({
+      editionCode,
+      adminUserId: admin.id,
+      adminEmail: admin.email,
+    });
+  }
+
   @Post('products/:editionCode/provision-client')
   @RequirePermissions(PERMISSIONS.CONTROL_CLIENTS_MANAGE)
   provisionClientFromProduct(

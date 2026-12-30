@@ -19,31 +19,77 @@ function readCookie(name: string): string | null {
   return match?.[1] ? decodeURIComponent(match[1]) : null;
 }
 
-function resolveDevWorkspaceHeaders(): { demoEdition: string | null; clientSubdomain: string | null } {
-  if (typeof window === 'undefined') return { demoEdition: null, clientSubdomain: null };
+function resolveDevWorkspaceHeaders(): {
+  demoEdition: string | null;
+  clientSubdomain: string | null;
+  workspaceProfile: string | null;
+} {
+  if (typeof window === 'undefined') {
+    return { demoEdition: null, clientSubdomain: null, workspaceProfile: null };
+  }
   const host = window.location.hostname;
   if (host !== 'localhost' && host !== '127.0.0.1') {
-    return { demoEdition: null, clientSubdomain: null };
+    return { demoEdition: null, clientSubdomain: null, workspaceProfile: null };
   }
   const params = new URLSearchParams(window.location.search);
   const urlClient = params.get('client')?.toLowerCase().trim();
   const urlEdition = params.get('edition')?.toLowerCase().trim();
+  const urlProfile = params.get('profile')?.toLowerCase().trim();
 
   if (urlClient && /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(urlClient)) {
     window.sessionStorage.setItem('nexora_client_subdomain', urlClient);
     window.sessionStorage.removeItem('nexora_demo_edition');
-    return { demoEdition: null, clientSubdomain: urlClient };
+    window.sessionStorage.removeItem('nexora_workspace_profile');
+    return { demoEdition: null, clientSubdomain: urlClient, workspaceProfile: null };
   }
   if (urlEdition && /^[a-z-]+$/.test(urlEdition)) {
     window.sessionStorage.setItem('nexora_demo_edition', urlEdition);
     window.sessionStorage.removeItem('nexora_client_subdomain');
-    return { demoEdition: urlEdition, clientSubdomain: null };
+    if (urlProfile === 'base') {
+      window.sessionStorage.setItem('nexora_workspace_profile', 'base');
+    } else {
+      window.sessionStorage.removeItem('nexora_workspace_profile');
+    }
+    return {
+      demoEdition: urlEdition,
+      clientSubdomain: null,
+      workspaceProfile: urlProfile === 'base' ? 'base' : null,
+    };
   }
   const storedClient = window.sessionStorage.getItem('nexora_client_subdomain');
   if (storedClient) {
-    return { demoEdition: null, clientSubdomain: storedClient };
+    return { demoEdition: null, clientSubdomain: storedClient, workspaceProfile: null };
   }
-  return { demoEdition: window.sessionStorage.getItem('nexora_demo_edition'), clientSubdomain: null };
+  return {
+    demoEdition: window.sessionStorage.getItem('nexora_demo_edition'),
+    clientSubdomain: null,
+    workspaceProfile: window.sessionStorage.getItem('nexora_workspace_profile'),
+  };
+}
+
+let activeAdminLaunchPromise: Promise<void> | null = null;
+
+/**
+ * Exchanges a single-use ?launchToken= from Super Admin for a real tenant session cookie
+ * exactly once (safe under React StrictMode double-mount in development).
+ */
+export function consumeAdminLaunchOnce(): Promise<void> | null {
+  if (typeof window === 'undefined') return null;
+  if (activeAdminLaunchPromise) return activeAdminLaunchPromise;
+  const url = new URL(window.location.href);
+  const token = url.searchParams.get('launchToken')?.trim() ?? null;
+  if (!token) return null;
+  // Save edition & profile into sessionStorage BEFORE cleaning launchToken from URL
+  resolveDevWorkspaceHeaders();
+  url.searchParams.delete('launchToken');
+  window.history.replaceState({}, document.title, `${url.pathname}${url.search}${url.hash}`);
+  activeAdminLaunchPromise = apiFetch('/auth/admin-launch', {
+    method: 'POST',
+    body: JSON.stringify({ launchToken: token }),
+  })
+    .then(() => undefined)
+    .catch(() => undefined);
+  return activeAdminLaunchPromise;
 }
 
 export async function apiFetch<T>(
@@ -52,11 +98,14 @@ export async function apiFetch<T>(
 ): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase();
   const headers = new Headers(init.headers);
-  const { demoEdition, clientSubdomain } = resolveDevWorkspaceHeaders();
+  const { demoEdition, clientSubdomain, workspaceProfile } = resolveDevWorkspaceHeaders();
   if (clientSubdomain) {
     headers.set('X-Nexora-Client-Subdomain', clientSubdomain);
   } else if (demoEdition) {
     headers.set('X-Nexora-Demo-Edition', demoEdition);
+    if (workspaceProfile) {
+      headers.set('X-Nexora-Workspace-Profile', workspaceProfile);
+    }
   }
   if (!headers.has('Content-Type') && init.body && typeof init.body === 'string') {
     headers.set('Content-Type', 'application/json');

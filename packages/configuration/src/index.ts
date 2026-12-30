@@ -1174,6 +1174,22 @@ export const OPTIONAL_BUSINESS_MODULES: ReadonlyArray<FeatureModuleCode> = [
   'retail.promotions',
 ];
 
+/**
+ * Returns ONLY the compulsory base POS modules (POS Terminal, Products & Barcodes,
+ * Sales & Returns, Thermal/A4 Bill Printing, Cash Register Shifts) plus that edition's
+ * core operational industry modules — explicitly excluding optional business add-ons
+ * (Inventory, Purchasing, Customers, Expenses, Reports, Promotions, and Recipe Costing).
+ */
+export function getEditionBaseModules(editionCode: ProductEditionCode): FeatureModuleCode[] {
+  const edition = PRODUCT_REGISTRY[editionCode];
+  const optionalSet = new Set<FeatureModuleCode>([
+    ...OPTIONAL_BUSINESS_MODULES,
+    'restaurant.recipes',
+  ]);
+  const baseIndustryModules = edition.defaultModules.filter((m) => !optionalSet.has(m));
+  return Array.from(new Set<FeatureModuleCode>([...ESSENTIAL_POS_MODULES, ...baseIndustryModules]));
+}
+
 export interface BlueprintModuleOption {
   code: FeatureModuleCode;
   label: string;

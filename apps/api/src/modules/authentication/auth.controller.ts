@@ -9,6 +9,7 @@ import {
   Res,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { z } from 'zod';
 import {
   cashierPinUnlockSchema,
   loginSchema,
@@ -33,6 +34,12 @@ import { ControlPrismaService } from '../../common/prisma/control-prisma.service
 import type { AuthenticatedUser, TenantContext } from '@nexora/types';
 import { AuthService } from './auth.service';
 
+const adminLaunchSchema = z
+  .object({
+    launchToken: z.string().trim().min(20).max(128),
+  })
+  .strict();
+
 @ApiTags('Authentication')
 @Controller('auth')
 export class AuthController {
@@ -53,6 +60,25 @@ export class AuthController {
       db: req.tenantDb!,
       tenant: req.tenant!,
       input: body,
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+    this.setSessionCookies(res, SESSION_COOKIE_NAME, result.rawSessionToken, result.csrfToken, result.expiresAt);
+    return { user: result.user, csrfToken: result.csrfToken };
+  }
+
+  @Public()
+  @Post('admin-launch')
+  @HttpCode(HttpStatus.OK)
+  async adminLaunch(
+    @Req() req: TenantScopedRequest,
+    @Res({ passthrough: true }) res: Response,
+    @Body(new ZodValidationPipe(adminLaunchSchema)) body: { launchToken: string },
+  ) {
+    const result = await this.authService.launchBasePosFromAdminToken({
+      db: req.tenantDb!,
+      tenant: req.tenant!,
+      launchToken: body.launchToken,
       ipAddress: req.ip,
       userAgent: req.headers['user-agent'],
     });

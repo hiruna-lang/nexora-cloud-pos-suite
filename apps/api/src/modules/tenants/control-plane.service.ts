@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import {
   ESSENTIAL_POS_MODULES,
+  getEditionBaseModules,
   getEditionModuleBlueprint,
   getVisibleNavigation,
   MODULE_REGISTRY,
@@ -562,6 +563,49 @@ export class ControlPlaneService {
       edition: dbEdition,
       blueprint,
     });
+  }
+
+  /**
+   * Issues a short-lived, single-use, audited launch URL for an authenticated Nexora
+   * administrator to jump straight into the lean base POS system for any edition
+   * (compulsory POS + industry modules only — without optional Inventory/Reports/Purchasing).
+   */
+  async createBasePosLaunchUrl(params: {
+    editionCode: string;
+    adminUserId: string;
+    adminEmail: string;
+  }) {
+    if (!(params.editionCode in PRODUCT_REGISTRY)) {
+      throw new NotFoundException({ code: 'EDITION_NOT_FOUND', message: 'Product edition not found' });
+    }
+    const editionCode = params.editionCode as ProductEditionCode;
+    const baseModules = getEditionBaseModules(editionCode);
+    const launchToken = this.crypto.issueAdminPosLaunchToken({
+      editionCode,
+      adminUserId: params.adminUserId,
+      adminEmail: params.adminEmail,
+      profile: 'base',
+    });
+    await this.db.adminAuditLog.create({
+      data: {
+        adminUserId: params.adminUserId,
+        action: 'PRODUCT.BASE_POS_LAUNCHED',
+        entityType: 'ProductEdition',
+        entityId: editionCode,
+        metadata: {
+          editionCode,
+          profile: 'base',
+          enabledModuleCount: baseModules.length,
+        },
+      },
+    });
+    const env = getEnv();
+    return {
+      editionCode,
+      profile: 'base' as const,
+      enabledModules: baseModules,
+      launchUrl: `${env.POS_WEB_ORIGIN}/?edition=${editionCode}&profile=base&launchToken=${launchToken}`,
+    };
   }
 
   /**

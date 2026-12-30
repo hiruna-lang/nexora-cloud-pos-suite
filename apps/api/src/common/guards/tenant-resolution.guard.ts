@@ -5,7 +5,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { PRODUCT_REGISTRY } from '@nexora/configuration';
+import { getEditionBaseModules, PRODUCT_REGISTRY } from '@nexora/configuration';
 import type { FeatureModuleCode, ProductEditionCode, TenantContext } from '@nexora/types';
 import { getEnv } from '../config/env';
 import { CryptoService } from '../crypto/crypto.service';
@@ -154,6 +154,34 @@ export class TenantResolutionGuard implements CanActivate {
         cosmetics: 'Ceylon Botanics & Cosmetics (Demo)',
         clinic: 'Serendib Family Clinic [Fictional Dev Sandbox]',
       };
+      const requestedProfile = String(req.headers['x-nexora-workspace-profile'] ?? '')
+        .toLowerCase()
+        .trim();
+      const isBaseProfile = requestedProfile === 'base';
+
+      if (isBaseProfile) {
+        const isHealthcare = editionDef.requiresHealthcareBoundary;
+        req.tenant = {
+          tenantId: `base-${editionCode}-tenant`,
+          subdomain: `base-${editionCode}`,
+          businessName: isHealthcare
+            ? `${editionDef.name} [Fictional Dev Sandbox]`
+            : editionDef.name,
+          environment: isHealthcare ? 'DEMO' : 'PRODUCTION',
+          productEditionCode: editionCode,
+          enabledModules: getEditionBaseModules(editionCode),
+          currencyCode: 'LKR',
+          timezone: 'Asia/Colombo',
+          databaseRef: `base_${editionCode}_workspace`,
+          isDemo: isHealthcare,
+        };
+        req.tenantDb = this.poolManager.getClient(
+          `base_${editionCode}_workspace`,
+          env.DEFAULT_TENANT_DATABASE_URL,
+        );
+        return true;
+      }
+
       req.tenant = {
         tenantId: `demo-${editionCode}-tenant`,
         subdomain: `demo-${editionCode}`,

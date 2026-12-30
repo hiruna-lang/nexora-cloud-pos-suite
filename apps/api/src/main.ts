@@ -89,6 +89,7 @@ async function bootstrap(): Promise<void> {
             'Idempotency-Key',
             'X-Nexora-Demo-Edition',
             'X-Nexora-Client-Subdomain',
+            'X-Nexora-Workspace-Profile',
           ]
         : ['Content-Type', 'X-CSRF-Token', 'Idempotency-Key'],
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],

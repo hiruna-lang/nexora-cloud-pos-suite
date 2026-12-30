@@ -9,6 +9,7 @@ import {
   Car,
   Coffee,
   Croissant,
+  ExternalLink,
   KeyRound,
   LayoutGrid,
   List,
@@ -24,6 +25,7 @@ import {
   UtensilsCrossed,
   Wrench,
 } from 'lucide-react';
+import { adminFetch } from '../lib/adminApi';
 
 export interface AdminProductEdition {
   id: string;
@@ -78,6 +80,31 @@ export function ProductsDashboardSection(props: {
   const [viewMode, setViewMode] = React.useState<'grid' | 'table'>('grid');
   const [search, setSearch] = React.useState('');
   const [boundaryFilter, setBoundaryFilter] = React.useState<'ALL' | 'COMMERCIAL' | 'HEALTHCARE'>('ALL');
+  const [launchingCode, setLaunchingCode] = React.useState<string | null>(null);
+  const [launchError, setLaunchError] = React.useState<string | null>(null);
+
+  async function openBasePos(editionCode: string): Promise<void> {
+    setLaunchError(null);
+    setLaunchingCode(editionCode);
+    // Open window synchronously before awaiting API call so browsers never block the popup
+    const popup = window.open('about:blank', '_blank');
+    try {
+      const res = await adminFetch<{ launchUrl: string }>(
+        `/control-plane/products/${editionCode}/launch-base-pos`,
+        { method: 'POST' },
+      );
+      if (popup) {
+        popup.location.href = res.launchUrl;
+      } else {
+        window.open(res.launchUrl, '_blank', 'noopener,noreferrer');
+      }
+    } catch (err) {
+      popup?.close();
+      setLaunchError(err instanceof Error ? err.message : 'Unable to launch POS system');
+    } finally {
+      setLaunchingCode(null);
+    }
+  }
 
   const filtered = React.useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -107,7 +134,7 @@ export function ProductsDashboardSection(props: {
             POS Product Editions Registry (Live Database)
           </h1>
           <p className="text-xs text-slate-500">
-            Select any POS product to configure functions and generate a Paid Client or Temporary Demo subdomain + login credentials.
+            Click any POS product name/icon to open that POS system directly, or use Build POS &amp; Login to provision a Paid Client or Temporary Demo subdomain + credentials.
           </p>
         </div>
         <div className="flex items-center gap-1.5">
@@ -205,6 +232,7 @@ export function ProductsDashboardSection(props: {
         Commercial Readiness Gate: The server enforces that public demonstrations cannot be
         published until a product reaches AVAILABLE status after full QA verification.
       </Alert>
+      {launchError ? <Alert tone="danger">{launchError}</Alert> : null}
 
       {viewMode === 'grid' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -215,15 +243,18 @@ export function ProductsDashboardSection(props: {
             return (
               <Card
                 key={p.id}
+                data-edition={p.code}
                 className="flex flex-col justify-between border-slate-200 hover:border-slate-300"
               >
                 <CardContent className="p-3.5 flex flex-col gap-3 flex-1">
-                  {/* Card Header: Icon Badge + Name + Category + Status */}
+                  {/* Card Header: Icon Badge + Name (opens Base POS directly without login/optional modules) */}
                   <div className="flex items-start justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() => props.onBuildProduct(p)}
-                      className="group flex items-start gap-2.5 min-w-0 text-left"
+                      disabled={launchingCode === p.code}
+                      onClick={() => void openBasePos(p.code)}
+                      title={`Open ${p.name} (Core POS & ${p.category} functions only)`}
+                      className="group flex items-start gap-2.5 min-w-0 text-left disabled:opacity-60"
                     >
                       <span
                         className={`h-10 w-10 rounded-md shrink-0 flex items-center justify-center text-white ${
@@ -239,9 +270,10 @@ export function ProductsDashboardSection(props: {
                           <span className="text-[10px] font-mono font-semibold text-slate-400">
                             {String(p.displayOrder).padStart(2, '0')}
                           </span>
-                          <span className="text-sm font-bold text-slate-900 group-hover:text-blue-700 truncate">
+                          <span className="text-sm font-bold text-slate-900 group-hover:text-blue-700 group-hover:underline truncate">
                             {p.name}
                           </span>
+                          <ExternalLink className="h-3 w-3 shrink-0 text-slate-400 group-hover:text-blue-700" />
                         </span>
                         <span className="block text-[11px] text-slate-500 truncate">{p.category}</span>
                       </span>
@@ -346,25 +378,30 @@ export function ProductsDashboardSection(props: {
                     {String(p.displayOrder).padStart(2, '0')}
                   </td>
                   <td className="px-3 py-2">
-                    <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={launchingCode === p.code}
+                      onClick={() => void openBasePos(p.code)}
+                      title={`Open ${p.name} (Core POS & ${p.category} functions only)`}
+                      className="group flex items-center gap-2.5 text-left disabled:opacity-60"
+                    >
                       <span
                         className={`h-8 w-8 rounded shrink-0 flex items-center justify-center text-white ${
-                          p.requiresHealthcareBoundary ? 'bg-red-900' : 'bg-slate-900'
+                          p.requiresHealthcareBoundary
+                            ? 'bg-red-900 group-hover:bg-red-800'
+                            : 'bg-slate-900 group-hover:bg-blue-700'
                         }`}
                       >
                         <Icon className="h-4 w-4" />
                       </span>
                       <div>
-                        <button
-                          type="button"
-                          className="text-left text-blue-700 hover:underline font-semibold"
-                          onClick={() => props.onBuildProduct(p)}
-                        >
+                        <span className="inline-flex items-center gap-1 text-blue-700 group-hover:underline font-semibold">
                           {p.name}
-                        </button>
+                          <ExternalLink className="h-3 w-3 text-slate-400 group-hover:text-blue-700" />
+                        </span>
                         <div className="text-[11px] font-normal text-slate-500">{p.category}</div>
                       </div>
-                    </div>
+                    </button>
                   </td>
                   <td className="px-3 py-2">
                     <Badge tone={p.requiresHealthcareBoundary ? 'danger' : 'neutral'}>

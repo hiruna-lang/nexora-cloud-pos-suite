@@ -304,6 +304,97 @@ export class AuthService {
     throw new UnauthorizedException({ code: 'INVALID_PIN', message: 'Invalid cashier PIN' });
   }
 
+  async launchBasePosFromAdminToken(params: {
+    db: TenantPrismaClient;
+    tenant: TenantContext;
+    launchToken: string;
+    ipAddress?: string;
+    userAgent?: string;
+  }) {
+    const payload = this.crypto.consumeAdminPosLaunchToken(params.launchToken);
+    if (!payload) {
+      throw new UnauthorizedException({
+        code: 'INVALID_LAUNCH_TOKEN',
+        message: 'Launch link has expired or already been used. Open the POS again from Super Admin.',
+      });
+    }
+    if (payload.editionCode !== params.tenant.productEditionCode) {
+      throw new ForbiddenException({
+        code: 'LAUNCH_EDITION_MISMATCH',
+        message: 'Launch token does not match the requested POS edition.',
+      });
+    }
+
+    const user =
+      (await params.db.user.findUnique({
+        where: { email: payload.adminEmail },
+        include: { roles: { include: { role: true } }, branches: true },
+      })) ??
+      (await params.db.user.findFirst({
+        where: {
+          isActive: true,
+          roles: { some: { role: { code: 'BUSINESS_OWNER' } } },
+        },
+        include: { roles: { include: { role: true } }, branches: true },
+      }));
+
+    if (!user || !user.isActive) {
+      throw new UnauthorizedException({
+        code: 'NO_ACTIVE_TENANT_OWNER',
+        message: 'No active workspace owner account found for this environment.',
+      });
+    }
+
+    const env = getEnv();
+    const rawSessionToken = this.crypto.generateOpaqueToken(32);
+    const csrfToken = this.crypto.generateOpaqueToken(24);
+    const tokenHash = this.crypto.sha256Hex(rawSessionToken);
+    const expiresAt = new Date(Date.now() + env.SESSION_TTL_HOURS * 60 * 60 * 1000);
+
+    await params.db.$transaction([
+      params.db.session.create({
+        data: {
+          userId: user.id,
+          tenantId: params.tenant.tenantId,
+          tokenHash,
+          mfaVerified: true,
+          ipAddress: params.ipAddress,
+          userAgent: params.userAgent,
+          expiresAt,
+        },
+      }),
+      params.db.auditEvent.create({
+        data: {
+          actorUserId: user.id,
+          action: 'AUTH.ADMIN_BASE_POS_LAUNCH',
+          entityType: 'ProductEdition',
+          entityId: payload.editionCode,
+          metadata: { adminUserId: payload.adminUserId, profile: payload.profile },
+          ipAddress: params.ipAddress,
+        },
+      }),
+    ]);
+
+    const roles = user.roles.map((r) => r.role.code);
+    const permissions = Array.from(new Set(user.roles.flatMap((r) => r.role.permissions)));
+    const branchIds = user.branches.map((b) => b.branchId);
+
+    return {
+      rawSessionToken,
+      csrfToken,
+      expiresAt,
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        roles,
+        permissions,
+        branchIds,
+        mfaVerified: true,
+      },
+    };
+  }
+
   buildSessionBootstrap(user: AuthenticatedUser, tenant: TenantContext) {
     const edition = getProductEdition(tenant.productEditionCode);
     const navigation = getVisibleNavigation(
