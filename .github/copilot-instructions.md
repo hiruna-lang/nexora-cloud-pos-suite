@@ -1,6 +1,6 @@
 # GitHub Copilot Instructions — Nexora Cloud POS Suite
 
-You are working on **Nexora Cloud POS Suite** for **Nexora Digital Solutions, Sri Lanka** — a commercial, multi-client modular-monolith SaaS POS & business management monorepo (`pnpm` workspaces) supporting **15 industry POS products**, a **Super Admin Control Centre**, and a **Public POS Demo Portal**.
+You are working on **Nexora Cloud POS Suite** for **Nexora Digital Solutions, Sri Lanka** — a commercial, multi-client modular-monolith SaaS POS & business management monorepo (`pnpm` workspaces) supporting **15 industry POS products** and an internal **Super Admin Control Centre** (for provisioning paid client and temporary demo subdomains + credentials).
 
 ## 1. Mandatory Context Files (Read Before Making Changes)
 1. `AGENTS.md` — Authoritative engineering, security, financial, multi-tenant, and verification rules.
@@ -9,7 +9,7 @@ You are working on **Nexora Cloud POS Suite** for **Nexora Digital Solutions, Sr
 4. `MASTER_REQUIREMENTS.md` — Complete commercial specification.
 
 ## 2. Core Stack & Architecture
-- **Monorepo**: `pnpm@10.6.5` workspaces (`apps/api`, `apps/pos-web`, `apps/super-admin`, `apps/demo-portal`, `apps/print-bridge`, `packages/*`, `database/*`).
+- **Monorepo**: `pnpm@10.6.5` workspaces (`apps/api`, `apps/pos-web`, `apps/super-admin`, `apps/print-bridge`, `packages/*`, `database/*`).
 - **Frontend**: React 19, TypeScript 5.8 (`strict: true`), Vite 6, Tailwind CSS 3.4, `@nexora/ui`, `lucide-react`, React Router 7 (`React.lazy` per industry module), TanStack Query v5, Zod.
 - **Backend**: NestJS 11 modular monolith, REST + OpenAPI/Swagger, Socket.IO, Argon2id, HttpOnly cookie sessions + CSRF, strict server-side tenant resolution (`TenantResolutionGuard`), RBAC + feature entitlement guards (`@RequirePermissions`, `@RequireModules`).
 - **Database**: PostgreSQL 16 (Docker Compose: Control-Plane on `127.0.0.1:5432`, Tenant DB on `127.0.0.1:5433`) + Prisma 6.5 with version-controlled SQL migrations.

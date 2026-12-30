@@ -788,6 +788,16 @@ export const createPrivateTrialSchema = z
     contactEmail: z.string().trim().email().max(160),
     contactPhone: sriLankaPhoneSchema,
     productEditionCode: z.enum(PRODUCT_EDITION_CODES),
+    subdomain: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(/^[a-z0-9](?:[a-z0-9-]{1,46}[a-z0-9])?$/, 'Invalid subdomain format')
+      .optional(),
+    enabledModules: z.array(z.string().trim().min(3).max(80)).min(1).max(60).optional(),
+    demoEmail: z.string().trim().email().max(160).optional(),
+    demoPassword: z.string().min(10).max(128).optional(),
+    cashierPin: z.string().trim().regex(/^\d{4,6}$/, 'Cashier PIN must be 4-6 digits').optional(),
     durationDays: z.number().int().min(1).max(30).default(7),
     maxRecords: z.number().int().min(100).max(50000).default(5000),
     leadId: uuidSchema.optional(),
@@ -813,6 +823,9 @@ export const convertTrialToClientSchema = z
     terminalLimit: z.number().int().min(1).max(500).default(2),
     setupFeeMinor: nonNegativeMinorSchema.default(0),
     annualFeeMinor: nonNegativeMinorSchema.default(0),
+    adminEmail: z.string().trim().email().max(160).optional(),
+    adminPassword: z.string().min(10).max(128).optional(),
+    cashierPin: z.string().trim().regex(/^\d{4,6}$/, 'Cashier PIN must be 4-6 digits').optional(),
   })
   .strict();
 

@@ -36,8 +36,7 @@ Nexora Cloud POS Suite is a commercial, cloud-first, multi-client modular monoli
 
 - `apps/api` — NestJS modular monolith API + Socket.IO real-time gateways + OpenAPI/Swagger.
 - `apps/pos-web` — Shared React + Vite commercial POS & Backoffice web application dynamically shaped by `@nexora/configuration` and backend permissions.
-- `apps/super-admin` — Nexora internal Control Centre web application (restricted to Nexora staff).
-- `apps/demo-portal` — Public product showcase, instant sandbox launcher, and private trial request portal.
+- `apps/super-admin` — Nexora internal Control Centre web application (restricted to Nexora staff; provisions both Paid Client POS and Temporary Demo subdomains + login credentials).
 - `packages/money` — Authoritative minor-unit monetary engine, tax/discount/service-charge/rounding/COGS calculators.
 - `packages/types` — Shared TypeScript domain contracts, enums, and DTO interfaces.
 - `packages/permissions` — RBAC role definitions, permission matrix, and industry role filters.

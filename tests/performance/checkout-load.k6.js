@@ -25,13 +25,5 @@ export default function () {
   });
   check(healthRes, { 'health 200': (r) => r.status === 200 });
 
-  const catalogRes = http.get(`${BASE_URL}/public/demo-portal/catalog`, {
-    tags: { endpoint: 'search' },
-  });
-  check(catalogRes, {
-    'catalog 200': (r) => r.status === 200,
-    'has 15 products': (r) => r.json('products.length') === 15,
-  });
-
   sleep(0.5);
 }

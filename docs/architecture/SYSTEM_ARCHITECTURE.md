@@ -18,7 +18,6 @@ flowchart TB
     POS["POS Terminals / Tablets / Desktops"]
     KDS["Kitchen Display Screens"]
     ADMIN["Nexora Super Admin Staff"]
-    PROSPECT["Public Demo Visitors"]
   end
 
   subgraph Edge["Nginx Reverse Proxy + Let's Encrypt TLS"]
@@ -26,9 +25,8 @@ flowchart TB
   end
 
   subgraph Frontend["Static Vite Production Bundles"]
-    POSWEB["apps/pos-web (Commercial POS)"]
-    SUPER["apps/super-admin (Control Centre)"]
-    DEMO["apps/demo-portal (Public Showcase)"]
+    POSWEB["apps/pos-web (Commercial POS & Demo Subdomains)"]
+    SUPER["apps/super-admin (Internal Control Centre)"]
   end
 
   subgraph Backend["NestJS Modular Monolith (apps/api)"]

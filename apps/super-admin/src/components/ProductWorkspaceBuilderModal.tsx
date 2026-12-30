@@ -9,6 +9,7 @@ import {
 } from '@nexora/configuration';
 import { parseMajorToMinor } from '@nexora/money';
 import type { FeatureModuleCode, ProductEditionCode } from '@nexora/types';
+import { formatSriLankaDateTime } from '@nexora/utilities';
 import {
   Alert,
   Badge,
@@ -22,8 +23,87 @@ import {
   Modal,
 } from '@nexora/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, ExternalLink, KeyRound, Printer, RefreshCw, ShieldCheck } from 'lucide-react';
+import {
+  Archive,
+  Award,
+  BarChart3,
+  BookOpen,
+  Boxes,
+  CalendarClock,
+  Car,
+  Check,
+  ChefHat,
+  ClipboardCheck,
+  Clock,
+  Coffee,
+  Copy,
+  Croissant,
+  ExternalLink,
+  FileText,
+  KeyRound,
+  Monitor,
+  Package,
+  Percent,
+  Pill,
+  Printer,
+  Receipt,
+  RefreshCw,
+  RotateCcw,
+  Scale,
+  Scissors,
+  ShieldCheck,
+  Shirt,
+  ShoppingCart,
+  Smartphone,
+  Sparkles,
+  Stethoscope,
+  Tag,
+  Truck,
+  UserCheck,
+  Users,
+  UtensilsCrossed,
+  Wrench,
+} from 'lucide-react';
 import { adminFetch } from '../lib/adminApi';
+
+const BUILDER_MODULE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  'core.pos': ShoppingCart,
+  'core.catalogue': Tag,
+  'core.inventory': Package,
+  'core.purchasing': Truck,
+  'core.customers': Users,
+  'core.shifts': Clock,
+  'core.returns': RotateCcw,
+  'core.expenses': Receipt,
+  'core.reports': BarChart3,
+  'core.printing': Printer,
+  'restaurant.tables': UtensilsCrossed,
+  'restaurant.kot': ChefHat,
+  'restaurant.kds': Monitor,
+  'restaurant.recipes': BookOpen,
+  'bakery.production': Croissant,
+  'bakery.custom_orders': Croissant,
+  'cafe.counter_queue': Coffee,
+  'salon.appointments': Scissors,
+  'salon.commissions': Award,
+  'retail.promotions': Percent,
+  'fashion.variants': Shirt,
+  'supermarket.weighted_barcodes': Scale,
+  'supermarket.fefo': CalendarClock,
+  'hardware.quotations': FileText,
+  'wholesale.orders': Boxes,
+  'mobile.imei': Smartphone,
+  'mobile.repairs': Wrench,
+  'auto_parts.fitment': Car,
+  'bookshop.isbn': BookOpen,
+  'bookshop.consignment': Archive,
+  'cosmetics.testers': Sparkles,
+  'pharmacy.batches': Pill,
+  'pharmacy.prescriptions': ClipboardCheck,
+  'clinic.patients': UserCheck,
+  'clinic.encounters': Stethoscope,
+  'clinic.dispensary': Pill,
+};
 
 const POS_WEB_ORIGIN =
   (import.meta.env.VITE_POS_WEB_ORIGIN as string | undefined) ?? 'http://localhost:5173';
@@ -39,16 +119,16 @@ interface EditionSummary {
 }
 
 interface ProvisionResult {
-  client: {
-    id: string;
-    referenceCode: string;
-    businessName: string;
-    subdomain: string;
-    environment: string;
-    enabledModules: string[];
-  };
+  mode: 'CLIENT' | 'DEMO';
+  referenceCode?: string;
+  businessName: string;
+  subdomain: string;
+  environment: string;
+  expiresAt?: string;
   credentials: {
     workspaceUrl: string;
+    productionUrl: string;
+    rootDomain: string;
     loginEmail: string;
     initialPassword: string;
     cashierPin: string;
@@ -109,6 +189,7 @@ export function ProductWorkspaceBuilderModal(props: {
   );
 
   const [selectedModules, setSelectedModules] = React.useState<FeatureModuleCode[]>([]);
+  const [provisionMode, setProvisionMode] = React.useState<'CLIENT' | 'DEMO'>('CLIENT');
   const [provisioned, setProvisioned] = React.useState<ProvisionResult | null>(null);
   const [copied, setCopied] = React.useState(false);
   const [localError, setLocalError] = React.useState<string | null>(null);
@@ -129,6 +210,7 @@ export function ProductWorkspaceBuilderModal(props: {
     userLimit: 15,
     setupMajor: '150000.00',
     annualMajor: '60000.00',
+    demoDurationDays: 7,
   });
 
   const lastSyncedEditionRef = React.useRef<string | null>(null);
@@ -152,6 +234,7 @@ export function ProductWorkspaceBuilderModal(props: {
     }
     if (lastSyncedEditionRef.current !== props.edition.id) {
       lastSyncedEditionRef.current = props.edition.id;
+      setProvisionMode(props.edition.requiresHealthcareBoundary ? 'DEMO' : 'CLIENT');
       setProvisioned(null);
       setLocalError(null);
       setCopied(false);
@@ -207,9 +290,8 @@ export function ProductWorkspaceBuilderModal(props: {
     });
   }
 
-  const targetEnv: 'PRODUCTION' | 'DEMO' = props.edition?.requiresHealthcareBoundary
-    ? 'DEMO'
-    : 'PRODUCTION';
+  const targetEnv: 'PRODUCTION' | 'DEMO' =
+    provisionMode === 'DEMO' || props.edition?.requiresHealthcareBoundary ? 'DEMO' : 'PRODUCTION';
 
   const validation = React.useMemo(
     () =>
@@ -246,41 +328,94 @@ export function ProductWorkspaceBuilderModal(props: {
   });
 
   const provisionMutation = useMutation({
-    mutationFn: () =>
-      adminFetch<ProvisionResult>(
-        `/control-plane/products/${props.edition!.code}/provision-client`,
-        {
+    mutationFn: async (): Promise<ProvisionResult> => {
+      if (provisionMode === 'DEMO') {
+        const res = await adminFetch<{
+          demoAccount: { businessName: string; subdomain: string; expiresAt: string };
+          credentials: ProvisionResult['credentials'] & { expiresAt: string };
+          warnings?: string[];
+        }>('/control-plane/demos', {
           method: 'POST',
           body: JSON.stringify({
-            idempotencyKey: `builder-${props.edition!.code}-${form.subdomain.trim()}-${Date.now().toString(36)}`,
             businessName: form.businessName.trim(),
-            businessCategory: props.edition?.category ?? 'General Retail',
-            contactName: (form.contactName || form.adminFullName).trim(),
+            contactName: (form.adminFullName || form.contactName).trim(),
             contactEmail: form.adminEmail.trim().toLowerCase(),
             contactPhone: form.contactPhone.trim(),
-            address: form.address.trim(),
+            productEditionCode: props.edition!.code,
             subdomain: form.subdomain.trim().toLowerCase(),
             enabledModules: selectedModules,
-            branchLimit: form.branchLimit,
-            terminalLimit: form.terminalLimit,
-            userLimit: form.userLimit,
-            setupFeeMinor: parseMajorToMinor(form.setupMajor || '0'),
-            annualFeeMinor: parseMajorToMinor(form.annualMajor || '0'),
-            adminFullName: (form.adminFullName || form.contactName).trim(),
-            adminEmail: form.adminEmail.trim().toLowerCase(),
-            adminPassword: form.adminPassword,
-            cashierPin: form.cashierPin.trim() || '1234',
+            demoEmail: form.adminEmail.trim().toLowerCase(),
+            demoPassword: form.adminPassword,
+            cashierPin: form.cashierPin.trim().slice(0, 6) || '1234',
+            durationDays: form.demoDurationDays,
+            maxRecords: 5000,
           }),
-        },
-      ),
+        });
+        return {
+          mode: 'DEMO',
+          businessName: res.demoAccount.businessName,
+          subdomain: res.demoAccount.subdomain,
+          environment: 'DEMO',
+          expiresAt: res.demoAccount.expiresAt,
+          credentials: res.credentials,
+          warnings: res.warnings ?? [],
+        };
+      }
+
+      const res = await adminFetch<{
+        client: {
+          referenceCode: string;
+          businessName: string;
+          subdomain: string;
+          environment: string;
+        };
+        credentials: ProvisionResult['credentials'];
+        warnings: string[];
+      }>(`/control-plane/products/${props.edition!.code}/provision-client`, {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: `builder-${props.edition!.code}-${form.subdomain.trim()}-${Date.now().toString(36)}`,
+          businessName: form.businessName.trim(),
+          businessCategory: props.edition?.category ?? 'General Retail',
+          contactName: (form.contactName || form.adminFullName).trim(),
+          contactEmail: form.adminEmail.trim().toLowerCase(),
+          contactPhone: form.contactPhone.trim(),
+          address: form.address.trim(),
+          subdomain: form.subdomain.trim().toLowerCase(),
+          enabledModules: selectedModules,
+          branchLimit: form.branchLimit,
+          terminalLimit: form.terminalLimit,
+          userLimit: form.userLimit,
+          setupFeeMinor: parseMajorToMinor(form.setupMajor || '0'),
+          annualFeeMinor: parseMajorToMinor(form.annualMajor || '0'),
+          adminFullName: (form.adminFullName || form.contactName).trim(),
+          adminEmail: form.adminEmail.trim().toLowerCase(),
+          adminPassword: form.adminPassword,
+          cashierPin: form.cashierPin.trim() || '1234',
+        }),
+      });
+      return {
+        mode: 'CLIENT',
+        referenceCode: res.client.referenceCode,
+        businessName: res.client.businessName,
+        subdomain: res.client.subdomain,
+        environment: res.client.environment,
+        credentials: res.credentials,
+        warnings: res.warnings ?? [],
+      };
+    },
     onSuccess: async (data) => {
       setLocalError(null);
       setProvisioned(data);
       props.onFeedback({
         tone: 'success',
-        text: `Provisioned ${data.client.businessName} (${data.client.referenceCode}) with live login credentials.`,
+        text:
+          data.mode === 'DEMO'
+            ? `Created temporary Demo POS for ${data.businessName} (${data.subdomain}) with live login credentials.`
+            : `Provisioned ${data.businessName} (${data.referenceCode}) with live login credentials.`,
       });
       await qc.invalidateQueries({ queryKey: ['cp-clients'] });
+      await qc.invalidateQueries({ queryKey: ['cp-demos'] });
       await qc.invalidateQueries({ queryKey: ['cp-products'] });
       await qc.invalidateQueries({ queryKey: ['cp-overview'] });
     },
@@ -289,17 +424,25 @@ export function ProductWorkspaceBuilderModal(props: {
 
   function copyHandover(): void {
     if (!provisioned) return;
-    const text = [
-      `Nexora Cloud POS — Customer Access Credentials`,
-      `Business: ${provisioned.client.businessName} (${provisioned.client.referenceCode})`,
+    const lines = [
+      provisioned.mode === 'DEMO'
+        ? `Nexora Cloud POS — Temporary Demo Access Credentials`
+        : `Nexora Cloud POS — Customer Access Credentials`,
+      `Business: ${provisioned.businessName}${provisioned.referenceCode ? ` (${provisioned.referenceCode})` : ''}`,
       `Product: ${props.edition?.name ?? editionCode}`,
       `POS Login URL: ${provisioned.credentials.workspaceUrl}`,
-      `Owner Email: ${provisioned.credentials.loginEmail}`,
+      ...(provisioned.credentials.productionUrl !== provisioned.credentials.workspaceUrl
+        ? [`Hosted Subdomain (Production): ${provisioned.credentials.productionUrl}`]
+        : []),
+      `Login Email: ${provisioned.credentials.loginEmail}`,
       `Password: ${provisioned.credentials.initialPassword}`,
       `Cashier Quick PIN: ${provisioned.credentials.cashierPin}`,
+      ...(provisioned.expiresAt
+        ? [`Demo Expires: ${formatSriLankaDateTime(provisioned.expiresAt)}`]
+        : []),
       `Enabled Pages: ${provisioned.credentials.visiblePages.map((p) => p.label).join(', ')}`,
-    ].join('\n');
-    void navigator.clipboard?.writeText(text);
+    ];
+    void navigator.clipboard?.writeText(lines.join('\n'));
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
   }
@@ -307,20 +450,28 @@ export function ProductWorkspaceBuilderModal(props: {
   function renderModuleRow(opt: BlueprintModuleOption): React.JSX.Element {
     const checked = selectedModules.includes(opt.code);
     const locked = opt.group === 'ESSENTIAL';
+    const ModIcon = BUILDER_MODULE_ICONS[opt.code] ?? Package;
     return (
       <label
         key={opt.code}
-        className={`flex items-start gap-2 rounded border p-2 text-xs ${
+        className={`flex items-start gap-2.5 rounded border p-2 text-xs ${
           checked ? 'border-blue-300 bg-blue-50/40' : 'border-slate-200 bg-white'
         } ${locked ? 'cursor-default' : 'cursor-pointer hover:bg-slate-50'}`}
       >
         <input
           type="checkbox"
-          className="mt-0.5"
+          className="mt-1.5"
           checked={checked}
           disabled={locked}
           onChange={() => toggleModule(opt.code)}
         />
+        <span
+          className={`h-7 w-7 rounded shrink-0 flex items-center justify-center mt-0.5 ${
+            checked ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
+          }`}
+        >
+          <ModIcon className="h-3.5 w-3.5" />
+        </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-semibold text-slate-900">{opt.label}</span>
@@ -422,7 +573,9 @@ export function ProductWorkspaceBuilderModal(props: {
               <CardHeader>
                 <CardTitle className="flex items-center gap-1.5 text-emerald-900">
                   <ShieldCheck className="h-4 w-4" />
-                  Customer POS Ready — Login Credentials Generated ({provisioned.client.referenceCode})
+                  {provisioned.mode === 'DEMO'
+                    ? 'Temporary Demo POS Ready — Login Credentials Generated'
+                    : `Customer POS Ready — Login Credentials Generated (${provisioned.referenceCode ?? ''})`}
                 </CardTitle>
                 <div className="flex gap-1.5">
                   <Button size="sm" variant="outline" onClick={copyHandover}>
@@ -441,31 +594,41 @@ export function ProductWorkspaceBuilderModal(props: {
                     }
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
-                    Open Customer POS
+                    {provisioned.mode === 'DEMO' ? 'Open Demo POS' : 'Open Customer POS'}
                   </Button>
                 </div>
               </CardHeader>
               <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div>
-                  <div className="text-slate-500">Workspace URL</div>
+                  <div className="text-slate-500">POS Login URL (Active Now)</div>
                   <div className="font-mono font-semibold text-blue-800 break-all">
                     {provisioned.credentials.workspaceUrl}
                   </div>
+                  {provisioned.credentials.productionUrl !== provisioned.credentials.workspaceUrl ? (
+                    <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+                      Hosted URL: {provisioned.credentials.productionUrl}
+                    </div>
+                  ) : null}
                 </div>
                 <div>
                   <div className="text-slate-500">Business &amp; Subdomain</div>
                   <div className="font-semibold text-slate-900">
-                    {provisioned.client.businessName} ({provisioned.client.subdomain})
+                    {provisioned.businessName} ({provisioned.subdomain})
                   </div>
+                  {provisioned.expiresAt ? (
+                    <div className="text-[11px] text-amber-700 font-medium mt-0.5">
+                      Auto-locks: {formatSriLankaDateTime(provisioned.expiresAt)}
+                    </div>
+                  ) : null}
                 </div>
                 <div>
-                  <div className="text-slate-500">Customer Login Email</div>
+                  <div className="text-slate-500">Login Email</div>
                   <div className="font-mono font-semibold text-slate-900">
                     {provisioned.credentials.loginEmail}
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500">Initial Password &amp; Cashier PIN</div>
+                  <div className="text-slate-500">Password &amp; Cashier PIN</div>
                   <div className="font-mono font-semibold text-slate-900">
                     {provisioned.credentials.initialPassword} • PIN:{' '}
                     {provisioned.credentials.cashierPin}
@@ -553,10 +716,56 @@ export function ProductWorkspaceBuilderModal(props: {
                 <CardHeader>
                   <CardTitle className="flex items-center gap-1.5">
                     <KeyRound className="h-4 w-4" />
-                    Create Customer System &amp; Login Credentials
+                    {provisionMode === 'DEMO'
+                      ? 'Create Temporary Demo POS & Login Credentials'
+                      : 'Create Paid Client POS & Login Credentials'}
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-1.5 rounded border border-slate-200 bg-slate-50 p-1">
+                    <button
+                      type="button"
+                      disabled={props.edition.requiresHealthcareBoundary}
+                      onClick={() => {
+                        setProvisionMode('CLIENT');
+                        setLocalError(null);
+                        if (!subdomainEdited && form.businessName.trim()) {
+                          setForm((f) => ({
+                            ...f,
+                            subdomain: slugifySubdomain(f.businessName, editionCode),
+                          }));
+                        }
+                      }}
+                      className={`rounded px-2.5 py-1.5 text-xs font-semibold ${
+                        provisionMode === 'CLIENT'
+                          ? 'bg-slate-900 text-white'
+                          : 'text-slate-600 hover:bg-white'
+                      } disabled:opacity-40`}
+                    >
+                      Paid Client POS
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProvisionMode('DEMO');
+                        setLocalError(null);
+                        if (!subdomainEdited && form.businessName.trim()) {
+                          setForm((f) => ({
+                            ...f,
+                            subdomain: `demo-${slugifySubdomain(f.businessName, editionCode)}`.slice(0, 38),
+                          }));
+                        }
+                      }}
+                      className={`rounded px-2.5 py-1.5 text-xs font-semibold ${
+                        provisionMode === 'DEMO'
+                          ? 'bg-blue-700 text-white'
+                          : 'text-slate-600 hover:bg-white'
+                      }`}
+                    >
+                      Temporary Demo / Trial
+                    </button>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
                       <Label required>Shop / Business Name</Label>
@@ -565,20 +774,25 @@ export function ProductWorkspaceBuilderModal(props: {
                         value={form.businessName}
                         onChange={(e) => {
                           const name = e.target.value;
+                          const slug = slugifySubdomain(name, editionCode);
                           setForm((f) => ({
                             ...f,
                             businessName: name,
                             subdomain: subdomainEdited
                               ? f.subdomain
-                              : slugifySubdomain(name, editionCode),
+                              : provisionMode === 'DEMO'
+                                ? `demo-${slug}`.slice(0, 38)
+                                : slug,
                           }));
                         }}
                       />
                     </div>
                     <div>
-                      <Label required>Client Subdomain</Label>
+                      <Label required>
+                        {provisionMode === 'DEMO' ? 'Demo Subdomain' : 'Client Subdomain'}
+                      </Label>
                       <Input
-                        placeholder="e.g. kandy-fashion"
+                        placeholder={provisionMode === 'DEMO' ? 'e.g. demo-kandy-fashion' : 'e.g. kandy-fashion'}
                         value={form.subdomain}
                         onChange={(e) => {
                           setSubdomainEdited(true);
@@ -588,6 +802,11 @@ export function ProductWorkspaceBuilderModal(props: {
                           }));
                         }}
                       />
+                      {form.subdomain ? (
+                        <div className="mt-0.5 text-[10px] font-mono text-slate-500 truncate">
+                          https://{form.subdomain}.nexorapos.lk
+                        </div>
+                      ) : null}
                     </div>
                     <div>
                       <Label required>Owner / Contact Name</Label>
@@ -611,15 +830,21 @@ export function ProductWorkspaceBuilderModal(props: {
                         onChange={(e) => setForm((f) => ({ ...f, contactPhone: e.target.value }))}
                       />
                     </div>
+                    {provisionMode === 'CLIENT' ? (
+                      <div className="sm:col-span-2">
+                        <Label required>Business Address</Label>
+                        <Input
+                          value={form.address}
+                          onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))}
+                        />
+                      </div>
+                    ) : null}
                     <div className="sm:col-span-2">
-                      <Label required>Business Address</Label>
-                      <Input
-                        value={form.address}
-                        onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))}
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <Label required>Customer Login Email (Business Owner)</Label>
+                      <Label required>
+                        {provisionMode === 'DEMO'
+                          ? 'Demo Login Email'
+                          : 'Customer Login Email (Business Owner)'}
+                      </Label>
                       <Input
                         type="email"
                         placeholder="owner@customer-shop.lk"
@@ -628,7 +853,9 @@ export function ProductWorkspaceBuilderModal(props: {
                       />
                     </div>
                     <div>
-                      <Label required>Initial Login Password</Label>
+                      <Label required>
+                        {provisionMode === 'DEMO' ? 'Temporary Password (10+ chars)' : 'Initial Login Password'}
+                      </Label>
                       <div className="flex gap-1">
                         <Input
                           value={form.adminPassword}
@@ -649,51 +876,72 @@ export function ProductWorkspaceBuilderModal(props: {
                       </div>
                     </div>
                     <div>
-                      <Label required>Cashier Quick PIN (4-8 digits)</Label>
+                      <Label required>Cashier Quick PIN (4-6 digits)</Label>
                       <Input
                         value={form.cashierPin}
                         onChange={(e) =>
                           setForm((f) => ({
                             ...f,
-                            cashierPin: e.target.value.replace(/\D/g, '').slice(0, 8),
+                            cashierPin: e.target.value.replace(/\D/g, '').slice(0, 6),
                           }))
                         }
                       />
                     </div>
-                    <div>
-                      <Label>Branch / Terminal Limits</Label>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <Input
-                          type="number"
-                          min={1}
-                          value={form.branchLimit}
+                    {provisionMode === 'DEMO' ? (
+                      <div className="sm:col-span-2">
+                        <Label required>Demo Duration (Auto-Expires)</Label>
+                        <select
+                          className="h-9 w-full rounded border border-slate-300 px-2 text-xs bg-white"
+                          value={form.demoDurationDays}
                           onChange={(e) =>
-                            setForm((f) => ({ ...f, branchLimit: Number(e.target.value) || 1 }))
+                            setForm((f) => ({ ...f, demoDurationDays: Number(e.target.value) || 7 }))
                           }
-                        />
-                        <Input
-                          type="number"
-                          min={1}
-                          value={form.terminalLimit}
-                          onChange={(e) =>
-                            setForm((f) => ({ ...f, terminalLimit: Number(e.target.value) || 1 }))
-                          }
-                        />
+                        >
+                          <option value={1}>1 Day (Quick Evaluation)</option>
+                          <option value={3}>3 Days</option>
+                          <option value={7}>7 Days (Standard Demo)</option>
+                          <option value={14}>14 Days (Extended Trial)</option>
+                          <option value={30}>30 Days (Max Trial)</option>
+                        </select>
                       </div>
-                    </div>
-                    <div>
-                      <Label>Setup / Annual Fee (LKR)</Label>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <Input
-                          value={form.setupMajor}
-                          onChange={(e) => setForm((f) => ({ ...f, setupMajor: e.target.value }))}
-                        />
-                        <Input
-                          value={form.annualMajor}
-                          onChange={(e) => setForm((f) => ({ ...f, annualMajor: e.target.value }))}
-                        />
-                      </div>
-                    </div>
+                    ) : (
+                      <>
+                        <div>
+                          <Label>Branch / Terminal Limits</Label>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <Input
+                              type="number"
+                              min={1}
+                              value={form.branchLimit}
+                              onChange={(e) =>
+                                setForm((f) => ({ ...f, branchLimit: Number(e.target.value) || 1 }))
+                              }
+                            />
+                            <Input
+                              type="number"
+                              min={1}
+                              value={form.terminalLimit}
+                              onChange={(e) =>
+                                setForm((f) => ({ ...f, terminalLimit: Number(e.target.value) || 1 }))
+                              }
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <Label>Setup / Annual Fee (LKR)</Label>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <Input
+                              value={form.setupMajor}
+                              onChange={(e) => setForm((f) => ({ ...f, setupMajor: e.target.value }))}
+                            />
+                            <Input
+                              value={form.annualMajor}
+                              onChange={(e) => setForm((f) => ({ ...f, annualMajor: e.target.value }))}
+                            />
+                          </div>
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   <Button
@@ -705,14 +953,18 @@ export function ProductWorkspaceBuilderModal(props: {
                       !form.subdomain.trim() ||
                       !form.adminEmail.trim() ||
                       !form.adminFullName.trim() ||
-                      form.adminPassword.length < 8 ||
+                      form.adminPassword.length < (provisionMode === 'DEMO' ? 10 : 8) ||
                       provisionMutation.isPending
                     }
                     onClick={() => provisionMutation.mutate()}
                   >
                     {provisionMutation.isPending
-                      ? 'Provisioning Customer Workspace & Login...'
-                      : `Create ${props.edition.name} Customer & Generate Credentials`}
+                      ? provisionMode === 'DEMO'
+                        ? 'Creating Demo Workspace & Login...'
+                        : 'Provisioning Customer Workspace & Login...'
+                      : provisionMode === 'DEMO'
+                        ? `Create ${form.demoDurationDays}-Day ${props.edition.name} Demo & Credentials`
+                        : `Create ${props.edition.name} Customer & Generate Credentials`}
                   </Button>
                 </CardContent>
               </Card>

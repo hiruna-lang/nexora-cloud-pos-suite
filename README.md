@@ -32,8 +32,7 @@ nexora-cloud-pos/
 ├── apps/
 │   ├── api/            # NestJS REST API, OpenAPI/Swagger, Socket.IO (KDS/Realtime)
 │   ├── pos-web/        # Shared Commercial POS & Backoffice Web App (React + Vite)
-│   ├── super-admin/    # Nexora Super Admin Control Centre (React + Vite)
-│   └── demo-portal/    # Public POS Product Showcase & Sandbox Portal (React + Vite)
+│   └── super-admin/    # Nexora Super Admin Control Centre — Paid Client & Temporary Demo Provisioning (React + Vite)
 ├── packages/
 │   ├── money/          # Authoritative decimal/minor-unit financial calculator
 │   ├── types/          # Shared TypeScript domain contracts & enums
@@ -77,7 +76,6 @@ nexora-cloud-pos/
    pnpm dev:api     # http://localhost:4000/api/docs
    pnpm dev:pos     # http://localhost:5173
    pnpm dev:admin   # http://localhost:5174
-   pnpm dev:demo    # http://localhost:5175
    ```
 
 ### Inspecting Databases Locally

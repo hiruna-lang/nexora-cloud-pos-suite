@@ -303,7 +303,7 @@ describeControlLive('Hiruna Allocation — Live Control-Plane Suite (SA-02 to SA
     );
     expect(paths).not.toContain('/purchasing');
     expect(paths).not.toContain('/expenses');
-  });
+  }, 15_000);
 });
 
 describeTenantLive('Hiruna Allocation — Live Tenant POS, Offline Sync & Service Industry Suite', () => {

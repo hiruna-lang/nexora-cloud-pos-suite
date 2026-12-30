@@ -1,6 +1,6 @@
 # PROJECT_STATUS.md — Nexora Cloud POS Suite
 
-**Last Updated**: 2026-12-29  
+**Last Updated**: 2026-12-30  
 **Current Execution Stage**: **Hiruna's 43-Page Allocation Delivered & Verified (`SA-01`–`SA-08`, `POS-01`–`POS-09` incl. Restricted Cash-Only IndexedDB Offline Sync Centre, and Service/Sandbox Extensions `REST`/`BAK`/`CAF`/`SAL`/`PHA`/`CLN`)** on top of all 15 POS Product Editions (`13` Commercial Editions in `TESTING` + `2` Healthcare Editions — Pharmacy & Clinic — Implemented in Isolated Fictional-Patient Dev Mode and `BLOCKED` from Commercial Production/Real PHI pending SLMC/NMRA/PDPA Review). Full page-by-page register: [docs/HIRUNA_PAGE_ALLOCATION_REGISTER.md](./docs/HIRUNA_PAGE_ALLOCATION_REGISTER.md).
 
 ---
@@ -13,9 +13,8 @@
 | **Control-Plane DB** | 2 Versioned SQL Migrations Deployed (`20261223000000_init`, `20261229000100_hiruna_config_governance`) & Seeded | `nexora_control_plane` (Prisma Studio: `http://localhost:5556`) |
 | **Tenant Demo DB** | 6 Versioned SQL Migrations Deployed (`20261223000000_init`, `20261223000100_retail_fashion`, `20261223000200_supermarket_hardware_wholesale`, `20261223000300_mobile_autoparts_bookshop_cosmetics`, `20261223000400_bakery_cafe_salon_healthcare`, `20261229000100_hiruna_pos_governance_offline_service`) | `nexora_tenant_demo_restaurant` (Prisma Studio: `http://localhost:5555`) |
 | **NestJS API & Swagger** | Running | `http://localhost:4000/api/docs` (`/api/v1/health`) |
-| **Commercial POS Web** | Running (multi-edition isolated localhost demo via `?edition=<code_name>&mode=demo`) | `http://localhost:5173/` |
-| **Super Admin Control Centre** | Running | `http://localhost:5174/` |
-| **Public Demo Portal** | Running | `http://localhost:5175/` |
+| **Commercial POS Web** | Running (paid clients & temporary demos via `?client=<subdomain>` in dev / `<subdomain>.<domain>` in prod) | `http://localhost:5173/` |
+| **Super Admin Control Centre** | Running (internal Nexora staff console — icon-based 15-POS dashboard, Paid Client & Temporary Demo provisioning) | `http://localhost:5174/` |
 | **Local ESC/POS Print Bridge** | Running (Loopback Only) | `http://127.0.0.1:9100/health` |
 
 ---

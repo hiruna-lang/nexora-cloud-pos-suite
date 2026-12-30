@@ -13,16 +13,6 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
     'Set RUN_LIVE_E2E=1 with running PostgreSQL, API, and Vite servers to execute live E2E acceptance.',
   );
 
-  test('Public Demo Portal lists all 15 products honestly without falsely advertising TESTING/PLANNED products', async ({
-    page,
-  }) => {
-    const demoUrl = process.env['E2E_DEMO_URL'] ?? 'http://localhost:5175';
-    await page.goto(demoUrl);
-    await expect(page.getByText('Restaurant POS')).toBeVisible();
-    await expect(page.getByText('Clinic & Dispensary Management System')).toBeVisible();
-    await expect(page.getByText('All 15 Products')).toBeVisible();
-  });
-
   test('Restaurant POS full browser workflow: Sign In -> Floor Plan -> Reservations -> KDS -> Reports -> Printing -> Settings -> POS -> Language Switch', async ({
     page,
   }) => {
@@ -122,12 +112,14 @@ test.describe('Nexora Cloud POS — Live Browser Acceptance Suite', () => {
       page.getByText('Clothing & Fashion POS — POS Function Builder & Customer Login Provisioning'),
     ).toBeVisible();
     await expect(page.getByText('1. Essential POS Functions (Always Included)')).toBeVisible();
-    await expect(page.getByText('Thermal & A4 Printing')).toBeVisible();
+    await expect(page.getByRole('dialog').getByText('Thermal & A4 Printing')).toBeVisible();
     await expect(page.getByText('Live Customer Pages Preview')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Paid Client POS' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Temporary Demo / Trial' })).toBeVisible();
     await page.getByRole('button', { name: 'Close', exact: true }).click();
 
     await page.getByRole('button', { name: 'Leads & Private Trials' }).click();
-    await expect(page.getByText('Leads, Private Trials & Demo Cleanup')).toBeVisible();
+    await expect(page.getByText('Leads, Private Trials & Demo Logins')).toBeVisible();
 
     await page.getByRole('button', { name: 'Subscriptions & Contracts' }).click();
     await expect(page.getByText('Subscriptions, Annual Renewals & Contracts')).toBeVisible();

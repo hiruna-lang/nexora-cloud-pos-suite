@@ -16,31 +16,75 @@ import {
   Modal,
 } from '@nexora/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Check, Copy, ExternalLink, RefreshCw, ShieldCheck } from 'lucide-react';
 import { adminFetch } from '../lib/adminApi';
 import { LeadFollowUpButton } from './CommercialActions';
+
+const POS_WEB_ORIGIN =
+  (import.meta.env.VITE_POS_WEB_ORIGIN as string | undefined) ?? 'http://localhost:5173';
+
+function generateDemoPassword(): string {
+  const words = ['Demo', 'Nexora', 'Ceylon', 'Lanka', 'Trial'];
+  const word = words[Math.floor(Math.random() * words.length)] ?? 'Demo';
+  const digits = Math.floor(1000 + Math.random() * 9000);
+  return `${word}#${digits}Lk!`;
+}
+
+function toDemoSubdomain(name: string): string {
+  const clean = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 26);
+  return clean ? `demo-${clean}` : '';
+}
+
+interface IssuedHandover {
+  title: string;
+  businessName: string;
+  subdomain: string;
+  workspaceUrl: string;
+  productionUrl: string;
+  loginEmail: string;
+  initialPassword: string;
+  cashierPin: string;
+  expiresAt?: string;
+}
 
 export function LeadsAndTrialsSection(): React.JSX.Element {
   const qc = useQueryClient();
   const [trialModal, setTrialModal] = React.useState(false);
-  const [convertDemo, setConvertDemo] = React.useState<{ id: string; businessName: string } | null>(null);
+  const [convertDemo, setConvertDemo] = React.useState<{
+    id: string;
+    businessName: string;
+    contactEmail: string;
+  } | null>(null);
   const [leadSearch, setLeadSearch] = React.useState('');
-  const [issuedInviteUrl, setIssuedInviteUrl] = React.useState<string | null>(null);
+  const [issuedHandover, setIssuedHandover] = React.useState<IssuedHandover | null>(null);
+  const [copied, setCopied] = React.useState(false);
+  const [trialSubEdited, setTrialSubEdited] = React.useState(false);
   const [feedback, setFeedback] = React.useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
 
   const [trialForm, setTrialForm] = React.useState({
     businessName: '',
+    subdomain: '',
     contactName: '',
     contactEmail: '',
     contactPhone: '0771234567',
     productEditionCode: 'restaurant' as ProductEditionCode,
+    demoPassword: generateDemoPassword(),
+    cashierPin: '1234',
     durationDays: '7',
     maxRecords: '5000',
     leadId: '',
   });
   const [convertForm, setConvertForm] = React.useState({
     subdomain: '',
-    businessCategory: 'Hospitality',
+    businessCategory: 'General Retail',
     address: 'Colombo, Sri Lanka',
+    adminEmail: '',
+    adminPassword: generateDemoPassword(),
+    cashierPin: '1234',
   });
 
   const leadsQuery = useQuery({
@@ -70,6 +114,7 @@ export function LeadsAndTrialsSection(): React.JSX.Element {
         Array<{
           id: string;
           businessName: string;
+          contactEmail: string;
           subdomain: string;
           status: string;
           isInstantSandbox: boolean;
@@ -82,14 +127,28 @@ export function LeadsAndTrialsSection(): React.JSX.Element {
 
   const createTrialMutation = useMutation({
     mutationFn: () =>
-      adminFetch<{ inviteUrl: string }>('/control-plane/demos', {
+      adminFetch<{
+        demoAccount: { businessName: string; subdomain: string; expiresAt: string };
+        credentials: {
+          workspaceUrl: string;
+          productionUrl: string;
+          loginEmail: string;
+          initialPassword: string;
+          cashierPin: string;
+          expiresAt: string;
+        };
+      }>('/control-plane/demos', {
         method: 'POST',
         body: JSON.stringify({
           businessName: trialForm.businessName.trim(),
+          subdomain: trialForm.subdomain.trim().toLowerCase() || undefined,
           contactName: trialForm.contactName.trim(),
-          contactEmail: trialForm.contactEmail.trim(),
+          contactEmail: trialForm.contactEmail.trim().toLowerCase(),
           contactPhone: trialForm.contactPhone.trim(),
           productEditionCode: trialForm.productEditionCode,
+          demoEmail: trialForm.contactEmail.trim().toLowerCase(),
+          demoPassword: trialForm.demoPassword,
+          cashierPin: trialForm.cashierPin.trim() || '1234',
           durationDays: Number(trialForm.durationDays) || 7,
           maxRecords: Number(trialForm.maxRecords) || 5000,
           leadId: trialForm.leadId || undefined,
@@ -97,8 +156,21 @@ export function LeadsAndTrialsSection(): React.JSX.Element {
       }),
     onSuccess: async (res) => {
       setTrialModal(false);
-      setIssuedInviteUrl(res.inviteUrl);
-      setFeedback({ tone: 'success', text: 'Isolated private trial provisioned with one-time SHA-256 invite link.' });
+      setIssuedHandover({
+        title: 'Temporary Demo POS Ready — Share Login With Client',
+        businessName: res.demoAccount.businessName,
+        subdomain: res.demoAccount.subdomain,
+        workspaceUrl: res.credentials.workspaceUrl,
+        productionUrl: res.credentials.productionUrl,
+        loginEmail: res.credentials.loginEmail,
+        initialPassword: res.credentials.initialPassword,
+        cashierPin: res.credentials.cashierPin,
+        expiresAt: res.demoAccount.expiresAt,
+      });
+      setFeedback({
+        tone: 'success',
+        text: `Demo POS created for ${res.demoAccount.businessName} (${res.demoAccount.subdomain}) with live login credentials.`,
+      });
       await qc.invalidateQueries({ queryKey: ['cp-demos'] });
       await qc.invalidateQueries({ queryKey: ['cp-leads'] });
       await qc.invalidateQueries({ queryKey: ['cp-overview'] });
@@ -135,17 +207,41 @@ export function LeadsAndTrialsSection(): React.JSX.Element {
   const convertMutation = useMutation({
     mutationFn: () => {
       if (!convertDemo) throw new Error('Select trial');
-      return adminFetch(`/control-plane/demos/${convertDemo.id}/convert`, {
+      return adminFetch<{
+        convertedClient: { businessName: string; subdomain: string; referenceCode: string };
+        credentials?: {
+          workspaceUrl: string;
+          productionUrl: string;
+          loginEmail: string;
+          initialPassword: string;
+          cashierPin: string;
+        };
+      }>(`/control-plane/demos/${convertDemo.id}/convert`, {
         method: 'POST',
         body: JSON.stringify({
           subdomain: convertForm.subdomain.trim().toLowerCase(),
           businessCategory: convertForm.businessCategory.trim(),
           address: convertForm.address.trim(),
+          adminEmail: convertForm.adminEmail.trim().toLowerCase() || undefined,
+          adminPassword: convertForm.adminPassword || undefined,
+          cashierPin: convertForm.cashierPin.trim() || '1234',
         }),
       });
     },
-    onSuccess: async () => {
+    onSuccess: async (res) => {
       setConvertDemo(null);
+      if (res.credentials) {
+        setIssuedHandover({
+          title: `Paid Client POS Ready (${res.convertedClient.referenceCode}) — Permanent Login`,
+          businessName: res.convertedClient.businessName,
+          subdomain: res.convertedClient.subdomain,
+          workspaceUrl: res.credentials.workspaceUrl,
+          productionUrl: res.credentials.productionUrl,
+          loginEmail: res.credentials.loginEmail,
+          initialPassword: res.credentials.initialPassword,
+          cashierPin: res.credentials.cashierPin,
+        });
+      }
       setFeedback({
         tone: 'success',
         text: 'Trial converted to paid commercial Client with a clean isolated production database ref (zero demo transactions copied).',
@@ -156,26 +252,121 @@ export function LeadsAndTrialsSection(): React.JSX.Element {
     onError: (e) => setFeedback({ tone: 'danger', text: e instanceof Error ? e.message : 'Conversion failed' }),
   });
 
+  function copyIssuedHandover(): void {
+    if (!issuedHandover) return;
+    const text = [
+      issuedHandover.title,
+      `Business: ${issuedHandover.businessName} (${issuedHandover.subdomain})`,
+      `POS Login URL: ${issuedHandover.workspaceUrl}`,
+      ...(issuedHandover.productionUrl !== issuedHandover.workspaceUrl
+        ? [`Hosted Subdomain (Production): ${issuedHandover.productionUrl}`]
+        : []),
+      `Login Email: ${issuedHandover.loginEmail}`,
+      `Password: ${issuedHandover.initialPassword}`,
+      `Cashier Quick PIN: ${issuedHandover.cashierPin}`,
+      ...(issuedHandover.expiresAt
+        ? [`Expires: ${formatSriLankaDateTime(issuedHandover.expiresAt)}`]
+        : []),
+    ].join('\n');
+    void navigator.clipboard?.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2500);
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-base font-bold text-slate-900">Leads, Private Trials & Demo Cleanup</h1>
+        <h1 className="text-base font-bold text-slate-900">Leads, Private Trials &amp; Demo Logins</h1>
         <div className="flex gap-2">
           <Button size="sm" variant="outline" onClick={() => expireCleanupMutation.mutate()}>
             Run Overdue Expiry Sweep
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => setTrialModal(true)}>
-            + Provision Private Trial
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setTrialSubEdited(false);
+              setTrialForm({
+                businessName: '',
+                subdomain: '',
+                contactName: '',
+                contactEmail: '',
+                contactPhone: '0771234567',
+                productEditionCode: 'restaurant',
+                demoPassword: generateDemoPassword(),
+                cashierPin: '1234',
+                durationDays: '7',
+                maxRecords: '5000',
+                leadId: '',
+              });
+              setTrialModal(true);
+            }}
+          >
+            + Create Demo Login
           </Button>
         </div>
       </div>
 
       {feedback ? <Alert tone={feedback.tone}>{feedback.text}</Alert> : null}
-      {issuedInviteUrl ? (
-        <Alert tone="info">
-          <strong>Private Trial Invitation URL (Copy & Send Securely):</strong>{' '}
-          <code className="font-mono break-all">{issuedInviteUrl}</code>
-        </Alert>
+      {issuedHandover ? (
+        <Card className="border-emerald-300 bg-emerald-50/40">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-1.5 text-emerald-900">
+              <ShieldCheck className="h-4 w-4" />
+              {issuedHandover.title}
+            </CardTitle>
+            <div className="flex gap-1.5">
+              <Button size="sm" variant="outline" onClick={copyIssuedHandover}>
+                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? 'Copied' : 'Copy Credentials'}
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() =>
+                  window.open(issuedHandover.workspaceUrl, '_blank', 'noopener,noreferrer')
+                }
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Open POS Login
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div>
+              <div className="text-slate-500">POS Login URL</div>
+              <div className="font-mono font-semibold text-blue-800 break-all">
+                {issuedHandover.workspaceUrl}
+              </div>
+              {issuedHandover.productionUrl !== issuedHandover.workspaceUrl ? (
+                <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                  Hosted: {issuedHandover.productionUrl}
+                </div>
+              ) : null}
+            </div>
+            <div>
+              <div className="text-slate-500">Login Email</div>
+              <div className="font-mono font-semibold text-slate-900">{issuedHandover.loginEmail}</div>
+            </div>
+            <div>
+              <div className="text-slate-500">Password &amp; Cashier PIN</div>
+              <div className="font-mono font-semibold text-slate-900">
+                {issuedHandover.initialPassword} • PIN: {issuedHandover.cashierPin}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">Business &amp; Expiry</div>
+              <div className="font-semibold text-slate-900">{issuedHandover.businessName}</div>
+              {issuedHandover.expiresAt ? (
+                <div className="text-[11px] text-amber-700">
+                  Expires {formatSriLankaDateTime(issuedHandover.expiresAt)}
+                </div>
+              ) : (
+                <div className="text-[11px] text-emerald-700">Permanent Commercial Account</div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
       ) : null}
 
       <Card>
@@ -206,18 +397,43 @@ export function LeadsAndTrialsSection(): React.JSX.Element {
                       {d.status}
                     </Badge>
                   </td>
-                  <td className="px-3 py-2 text-right space-x-1">
+                  <td className="px-3 py-2 text-right space-x-1 whitespace-nowrap">
                     {!d.isInstantSandbox && d.status !== 'CONVERTED' ? (
                       <>
+                        {d.status === 'ACTIVE' ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              window.open(
+                                `${POS_WEB_ORIGIN}/?client=${d.subdomain}`,
+                                '_blank',
+                                'noopener,noreferrer',
+                              )
+                            }
+                          >
+                            Open Demo
+                          </Button>
+                        ) : null}
                         <Button size="sm" variant="ghost" onClick={() => extendMutation.mutate(d.id)}>+7d</Button>
                         <Button
                           size="sm"
                           variant="outline"
                           onClick={() => {
-                            setConvertDemo({ id: d.id, businessName: d.businessName });
+                            setConvertDemo({
+                              id: d.id,
+                              businessName: d.businessName,
+                              contactEmail: d.contactEmail,
+                            });
                             setConvertForm((c) => ({
                               ...c,
-                              subdomain: d.businessName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24),
+                              subdomain: d.businessName
+                                .toLowerCase()
+                                .replace(/[^a-z0-9]+/g, '-')
+                                .replace(/^-+|-+$/g, '')
+                                .slice(0, 24),
+                              adminEmail: d.contactEmail,
+                              adminPassword: generateDemoPassword(),
                             }));
                           }}
                         >
@@ -277,14 +493,18 @@ export function LeadsAndTrialsSection(): React.JSX.Element {
                     <LeadFollowUpButton lead={l} />
                     <Button
                       size="sm"
-                      variant="outline"
+                      variant="secondary"
                       onClick={() => {
+                        setTrialSubEdited(false);
                         setTrialForm({
                           businessName: l.businessName,
+                          subdomain: toDemoSubdomain(l.businessName),
                           contactName: l.contactName,
                           contactEmail: l.contactEmail,
                           contactPhone: l.contactPhone,
                           productEditionCode: l.productEditionCode as ProductEditionCode,
+                          demoPassword: generateDemoPassword(),
+                          cashierPin: '1234',
                           durationDays: '7',
                           maxRecords: '5000',
                           leadId: l.id,
@@ -292,7 +512,7 @@ export function LeadsAndTrialsSection(): React.JSX.Element {
                         setTrialModal(true);
                       }}
                     >
-                      Provision Trial
+                      Create Demo Login
                     </Button>
                   </td>
                 </tr>
@@ -302,29 +522,153 @@ export function LeadsAndTrialsSection(): React.JSX.Element {
         </CardContent>
       </Card>
 
-      <Modal open={trialModal} title="Provision Isolated Private Trial Account" onClose={() => setTrialModal(false)} footer={<><Button variant="outline" onClick={() => setTrialModal(false)}>Cancel</Button><Button variant="secondary" disabled={!trialForm.businessName.trim()} onClick={() => createTrialMutation.mutate()}>Generate Trial & Invite Link</Button></>}>
+      <Modal
+        open={trialModal}
+        title="Create Temporary Demo POS & Login Credentials"
+        onClose={() => setTrialModal(false)}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setTrialModal(false)}>Cancel</Button>
+            <Button
+              variant="secondary"
+              disabled={
+                !trialForm.businessName.trim() ||
+                !trialForm.contactEmail.trim() ||
+                trialForm.demoPassword.length < 10 ||
+                createTrialMutation.isPending
+              }
+              onClick={() => createTrialMutation.mutate()}
+            >
+              {createTrialMutation.isPending ? 'Creating Demo...' : 'Create Demo & Generate Login'}
+            </Button>
+          </>
+        }
+      >
         <div className="grid grid-cols-2 gap-3 text-xs">
-          <div className="col-span-2"><Label required>Business Name</Label><Input value={trialForm.businessName} onChange={(e) => setTrialForm((f) => ({ ...f, businessName: e.target.value }))} /></div>
+          <div>
+            <Label required>Business Name</Label>
+            <Input
+              placeholder="e.g. Glamour Fashion Kandy"
+              value={trialForm.businessName}
+              onChange={(e) => {
+                const name = e.target.value;
+                setTrialForm((f) => ({
+                  ...f,
+                  businessName: name,
+                  subdomain: trialSubEdited ? f.subdomain : toDemoSubdomain(name),
+                }));
+              }}
+            />
+          </div>
+          <div>
+            <Label required>Demo Subdomain</Label>
+            <Input
+              placeholder="e.g. demo-glamour-fashion"
+              value={trialForm.subdomain}
+              onChange={(e) => {
+                setTrialSubEdited(true);
+                setTrialForm((f) => ({
+                  ...f,
+                  subdomain: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''),
+                }));
+              }}
+            />
+            {trialForm.subdomain ? (
+              <div className="mt-0.5 text-[10px] font-mono text-slate-500 truncate">
+                https://{trialForm.subdomain}.nexorapos.lk
+              </div>
+            ) : null}
+          </div>
           <div><Label required>Contact Name</Label><Input value={trialForm.contactName} onChange={(e) => setTrialForm((f) => ({ ...f, contactName: e.target.value }))} /></div>
           <div><Label required>Phone</Label><Input value={trialForm.contactPhone} onChange={(e) => setTrialForm((f) => ({ ...f, contactPhone: e.target.value }))} /></div>
-          <div><Label required>Email</Label><Input type="email" value={trialForm.contactEmail} onChange={(e) => setTrialForm((f) => ({ ...f, contactEmail: e.target.value }))} /></div>
+          <div><Label required>Demo Login Email</Label><Input type="email" value={trialForm.contactEmail} onChange={(e) => setTrialForm((f) => ({ ...f, contactEmail: e.target.value }))} /></div>
           <div>
-            <Label required>Product Edition</Label>
+            <Label required>POS Product</Label>
             <select className="h-9 w-full rounded border border-slate-300 px-2 text-sm bg-white" value={trialForm.productEditionCode} onChange={(e) => setTrialForm((f) => ({ ...f, productEditionCode: e.target.value as ProductEditionCode }))}>
               {ALL_PRODUCT_EDITIONS.map((p) => (<option key={p.code} value={p.code}>{p.order}. {p.name}</option>))}
             </select>
+          </div>
+          <div>
+            <Label required>Temporary Password (10+ chars)</Label>
+            <div className="flex gap-1">
+              <Input
+                value={trialForm.demoPassword}
+                onChange={(e) => setTrialForm((f) => ({ ...f, demoPassword: e.target.value }))}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                title="Generate password"
+                onClick={() => setTrialForm((f) => ({ ...f, demoPassword: generateDemoPassword() }))}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+          <div>
+            <Label required>Cashier PIN (4-6 digits)</Label>
+            <Input
+              value={trialForm.cashierPin}
+              onChange={(e) =>
+                setTrialForm((f) => ({ ...f, cashierPin: e.target.value.replace(/\D/g, '').slice(0, 6) }))
+              }
+            />
           </div>
           <div><Label>Duration (1–30 Days)</Label><Input value={trialForm.durationDays} onChange={(e) => setTrialForm((f) => ({ ...f, durationDays: e.target.value }))} /></div>
           <div><Label>Max Records Quota</Label><Input value={trialForm.maxRecords} onChange={(e) => setTrialForm((f) => ({ ...f, maxRecords: e.target.value }))} /></div>
         </div>
       </Modal>
 
-      <Modal open={Boolean(convertDemo)} title={`Convert Trial to Paid Client — ${convertDemo?.businessName ?? ''}`} onClose={() => setConvertDemo(null)} footer={<><Button variant="outline" onClick={() => setConvertDemo(null)}>Cancel</Button><Button variant="secondary" disabled={!convertForm.subdomain.trim()} onClick={() => convertMutation.mutate()}>Provision Clean Production Client</Button></>}>
-        <div className="space-y-3 text-xs">
-          <Alert tone="info">Demo transactions are never copied into production databases; a clean isolated production database ref is allocated.</Alert>
-          <div><Label required>Production Subdomain</Label><Input value={convertForm.subdomain} onChange={(e) => setConvertForm((c) => ({ ...c, subdomain: e.target.value.toLowerCase() }))} /></div>
+      <Modal
+        open={Boolean(convertDemo)}
+        title={`Convert Demo to Paid Client — ${convertDemo?.businessName ?? ''}`}
+        onClose={() => setConvertDemo(null)}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setConvertDemo(null)}>Cancel</Button>
+            <Button
+              variant="secondary"
+              disabled={!convertForm.subdomain.trim() || convertMutation.isPending}
+              onClick={() => convertMutation.mutate()}
+            >
+              {convertMutation.isPending ? 'Converting...' : 'Provision Paid Client & Credentials'}
+            </Button>
+          </>
+        }
+      >
+        <div className="grid grid-cols-2 gap-3 text-xs">
+          <div className="col-span-2">
+            <Alert tone="info">Demo transactions are never copied into production databases; a clean isolated production database ref is allocated with fresh credentials.</Alert>
+          </div>
+          <div>
+            <Label required>Client Subdomain</Label>
+            <Input value={convertForm.subdomain} onChange={(e) => setConvertForm((c) => ({ ...c, subdomain: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '') }))} />
+            {convertForm.subdomain ? (
+              <div className="mt-0.5 text-[10px] font-mono text-slate-500">
+                https://{convertForm.subdomain}.nexorapos.lk
+              </div>
+            ) : null}
+          </div>
           <div><Label required>Category</Label><Input value={convertForm.businessCategory} onChange={(e) => setConvertForm((c) => ({ ...c, businessCategory: e.target.value }))} /></div>
-          <div><Label required>Address</Label><Input value={convertForm.address} onChange={(e) => setConvertForm((c) => ({ ...c, address: e.target.value }))} /></div>
+          <div className="col-span-2"><Label required>Address</Label><Input value={convertForm.address} onChange={(e) => setConvertForm((c) => ({ ...c, address: e.target.value }))} /></div>
+          <div className="col-span-2"><Label required>Owner Login Email</Label><Input type="email" value={convertForm.adminEmail} onChange={(e) => setConvertForm((c) => ({ ...c, adminEmail: e.target.value }))} /></div>
+          <div>
+            <Label required>Permanent Password</Label>
+            <div className="flex gap-1">
+              <Input value={convertForm.adminPassword} onChange={(e) => setConvertForm((c) => ({ ...c, adminPassword: e.target.value }))} />
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setConvertForm((c) => ({ ...c, adminPassword: generateDemoPassword() }))}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+          <div>
+            <Label required>Cashier PIN</Label>
+            <Input value={convertForm.cashierPin} onChange={(e) => setConvertForm((c) => ({ ...c, cashierPin: e.target.value.replace(/\D/g, '').slice(0, 6) }))} />
+          </div>
         </div>
       </Modal>
     </div>

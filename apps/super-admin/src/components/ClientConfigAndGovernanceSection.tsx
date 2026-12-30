@@ -1,4 +1,6 @@
 import * as React from 'react';
+import { PRODUCT_REGISTRY } from '@nexora/configuration';
+import type { ProductEditionCode } from '@nexora/types';
 import { formatSriLankaDateTime } from '@nexora/utilities';
 import {
   Alert,
@@ -14,7 +16,139 @@ import {
   Modal,
 } from '@nexora/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Archive,
+  Award,
+  BarChart3,
+  BookOpen,
+  Boxes,
+  CalendarClock,
+  Car,
+  ChefHat,
+  ClipboardCheck,
+  Clock,
+  Coffee,
+  Croissant,
+  FileText,
+  Monitor,
+  Package,
+  Percent,
+  Pill,
+  Printer,
+  Receipt,
+  RotateCcw,
+  Scale,
+  Scissors,
+  Shirt,
+  ShoppingBasket,
+  ShoppingCart,
+  Smartphone,
+  Sparkles,
+  Stethoscope,
+  Store,
+  Tag,
+  Truck,
+  UserCheck,
+  Users,
+  UtensilsCrossed,
+  Wrench,
+} from 'lucide-react';
 import { adminFetch } from '../lib/adminApi';
+
+const MODULE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  'core.pos': ShoppingCart,
+  'core.catalogue': Tag,
+  'core.inventory': Package,
+  'core.purchasing': Truck,
+  'core.customers': Users,
+  'core.shifts': Clock,
+  'core.returns': RotateCcw,
+  'core.expenses': Receipt,
+  'core.reports': BarChart3,
+  'core.printing': Printer,
+  'restaurant.tables': UtensilsCrossed,
+  'restaurant.kot': ChefHat,
+  'restaurant.kds': Monitor,
+  'restaurant.recipes': BookOpen,
+  'bakery.production': Croissant,
+  'bakery.custom_orders': Croissant,
+  'cafe.counter_queue': Coffee,
+  'salon.appointments': Scissors,
+  'salon.commissions': Award,
+  'retail.promotions': Percent,
+  'fashion.variants': Shirt,
+  'supermarket.weighted_barcodes': Scale,
+  'supermarket.fefo': CalendarClock,
+  'hardware.quotations': FileText,
+  'wholesale.orders': Boxes,
+  'mobile.imei': Smartphone,
+  'mobile.repairs': Wrench,
+  'auto_parts.fitment': Car,
+  'bookshop.isbn': BookOpen,
+  'bookshop.consignment': Archive,
+  'cosmetics.testers': Sparkles,
+  'pharmacy.batches': Pill,
+  'pharmacy.prescriptions': ClipboardCheck,
+  'clinic.patients': UserCheck,
+  'clinic.encounters': Stethoscope,
+  'clinic.dispensary': Pill,
+};
+
+const EDITION_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  UtensilsCrossed,
+  Store,
+  Shirt,
+  ShoppingBasket,
+  Wrench,
+  Smartphone,
+  Boxes,
+  Croissant,
+  Coffee,
+  Scissors,
+  Pill,
+  Car,
+  BookOpen,
+  Sparkles,
+  Stethoscope,
+};
+
+const MODULE_CATEGORY_META: Array<{
+  key: string;
+  title: string;
+  subtitle: string;
+  tone: 'neutral' | 'info' | 'success' | 'danger';
+}> = [
+  {
+    key: 'CORE',
+    title: 'Core POS & Shared Business Modules',
+    subtitle: 'Billing terminal, catalogue, bill printing, returns, inventory, purchasing, customers, expenses & reports',
+    tone: 'info',
+  },
+  {
+    key: 'HOSPITALITY',
+    title: 'Hospitality & Food Service Modules',
+    subtitle: 'Restaurant floor plan, KOT/KDS, recipes, bakery production batches, custom cakes & café queue',
+    tone: 'neutral',
+  },
+  {
+    key: 'RETAIL_TRADE',
+    title: 'Retail, Trade & Specialised Industry Modules',
+    subtitle: 'Promotions, fashion variants, supermarket scales/FEFO, B2B trade, IMEI/repairs, auto fitment, books & cosmetics',
+    tone: 'success',
+  },
+  {
+    key: 'SERVICE',
+    title: 'Service Business Modules',
+    subtitle: 'Salon appointments, resources, staff commissions & tips',
+    tone: 'neutral',
+  },
+  {
+    key: 'HEALTHCARE',
+    title: 'Healthcare Modules (Dedicated Boundary Required)',
+    subtitle: 'Pharmacy FEFO/prescriptions & clinic patients/encounters/dispensary — isolated from commercial production',
+    tone: 'danger',
+  },
+];
 
 interface ModuleMeta {
   code: string;
@@ -112,13 +246,17 @@ export function ModuleRegistryAndReadinessSection(): React.JSX.Element {
           <Badge tone="info">Deny-by-Default Registry</Badge>
         </CardHeader>
         <CardContent className="space-y-3 text-xs">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
             <div>
               <Label>Edition</Label>
               <select
                 className="h-9 w-full rounded border border-slate-300 bg-white px-2 text-xs"
                 value={selectedEdition}
-                onChange={(e) => setSelectedEdition(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setSelectedEdition(next);
+                  setValidationResult(null);
+                }}
               >
                 {(registryQuery.data?.editions ?? []).map((ed) => (
                   <option key={ed.code} value={ed.code}>
@@ -132,14 +270,32 @@ export function ModuleRegistryAndReadinessSection(): React.JSX.Element {
               <select
                 className="h-9 w-full rounded border border-slate-300 bg-white px-2 text-xs"
                 value={selectedEnv}
-                onChange={(e) =>
-                  setSelectedEnv(e.target.value as 'PRODUCTION' | 'DEMO' | 'HEALTHCARE')
-                }
+                onChange={(e) => {
+                  setSelectedEnv(e.target.value as 'PRODUCTION' | 'DEMO' | 'HEALTHCARE');
+                  setValidationResult(null);
+                }}
               >
                 <option value="PRODUCTION">PRODUCTION (Commercial)</option>
                 <option value="DEMO">DEMO (Fictional Sandbox)</option>
                 <option value="HEALTHCARE">HEALTHCARE (Dedicated Boundary)</option>
               </select>
+            </div>
+            <div className="flex items-end">
+              <Button
+                variant="outline"
+                className="w-full"
+                onClick={() => {
+                  const ed = (registryQuery.data?.editions ?? []).find(
+                    (item) => item.code === selectedEdition,
+                  );
+                  if (ed) {
+                    setTestModules(ed.defaultModules);
+                    setValidationResult(null);
+                  }
+                }}
+              >
+                Load Edition Defaults ({testModules.length} selected)
+              </Button>
             </div>
             <div className="flex items-end">
               <Button
@@ -153,23 +309,73 @@ export function ModuleRegistryAndReadinessSection(): React.JSX.Element {
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto border border-slate-200 rounded p-2 bg-slate-50">
-            {(registryQuery.data?.modules ?? []).map((mod) => {
-              const active = testModules.includes(mod.code);
+          <div className="space-y-3">
+            {MODULE_CATEGORY_META.map((cat) => {
+              const items = (registryQuery.data?.modules ?? []).filter(
+                (m) => m.category === cat.key,
+              );
+              if (items.length === 0) return null;
+              const selectedInCat = items.filter((m) => testModules.includes(m.code)).length;
               return (
-                <button
-                  key={mod.code}
-                  type="button"
-                  onClick={() => toggleModule(mod.code)}
-                  className={`px-2 py-1 rounded border text-[11px] font-mono ${
-                    active
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                  }`}
+                <div
+                  key={cat.key}
+                  className="rounded border border-slate-200 bg-slate-50/70 p-2.5 space-y-2"
                 >
-                  {mod.code}
-                  {mod.requiresHealthcareBoundary ? ' [HC]' : ''}
-                </button>
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <div>
+                      <div className="text-xs font-bold text-slate-900">{cat.title}</div>
+                      <div className="text-[11px] text-slate-500">{cat.subtitle}</div>
+                    </div>
+                    <Badge tone={cat.tone}>
+                      {selectedInCat} / {items.length} selected
+                    </Badge>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-1.5">
+                    {items.map((mod) => {
+                      const active = testModules.includes(mod.code);
+                      const Icon = MODULE_ICONS[mod.code] ?? Package;
+                      return (
+                        <button
+                          key={mod.code}
+                          type="button"
+                          onClick={() => toggleModule(mod.code)}
+                          className={`flex items-start gap-2 rounded border p-2 text-left ${
+                            active
+                              ? mod.requiresHealthcareBoundary
+                                ? 'bg-red-900 text-white border-red-900'
+                                : 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-white text-slate-800 border-slate-200 hover:border-slate-400'
+                          }`}
+                        >
+                          <span
+                            className={`h-7 w-7 rounded shrink-0 flex items-center justify-center ${
+                              active
+                                ? 'bg-white/15 text-white'
+                                : mod.requiresHealthcareBoundary
+                                  ? 'bg-red-100 text-red-800'
+                                  : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            <Icon className="h-4 w-4" />
+                          </span>
+                          <span className="min-w-0 flex-1 block">
+                            <span className="block text-xs font-semibold leading-tight truncate">
+                              {mod.label.replace(/\s*\[Healthcare\]/i, '')}
+                            </span>
+                            <span
+                              className={`block text-[10px] font-mono truncate mt-0.5 ${
+                                active ? 'text-slate-300' : 'text-slate-500'
+                              }`}
+                            >
+                              {mod.code}
+                              {mod.requiresHealthcareBoundary ? ' • HC' : ''}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               );
             })}
           </div>
@@ -211,9 +417,23 @@ export function ModuleRegistryAndReadinessSection(): React.JSX.Element {
               </tr>
             </thead>
             <tbody className="divide-y text-xs">
-              {(readinessQuery.data?.editions ?? []).map((ed) => (
+              {(readinessQuery.data?.editions ?? []).map((ed) => {
+                const iconKey = PRODUCT_REGISTRY[ed.code as ProductEditionCode]?.icon;
+                const EdIcon = (iconKey ? EDITION_ICONS[iconKey] : undefined) ?? Store;
+                return (
                 <tr key={ed.id}>
-                  <td className="px-3 py-2 font-medium">{ed.name}</td>
+                  <td className="px-3 py-2 font-medium">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`h-6 w-6 rounded shrink-0 flex items-center justify-center text-white ${
+                          ed.requiresHealthcareBoundary ? 'bg-red-900' : 'bg-slate-900'
+                        }`}
+                      >
+                        <EdIcon className="h-3.5 w-3.5" />
+                      </span>
+                      <span>{ed.name}</span>
+                    </div>
+                  </td>
                   <td className="px-3 py-2">
                     <Badge tone={ed.requiresHealthcareBoundary ? 'danger' : 'info'}>
                       {ed.readinessStatus}
@@ -228,7 +448,8 @@ export function ModuleRegistryAndReadinessSection(): React.JSX.Element {
                     {ed.blockReasons.length > 0 ? ed.blockReasons.join('; ') : 'Eligible'}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </DataTable>
         </CardContent>

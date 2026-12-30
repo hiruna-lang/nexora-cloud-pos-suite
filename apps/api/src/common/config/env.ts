@@ -24,7 +24,6 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   POS_WEB_ORIGIN: z.string().default('http://localhost:5173'),
   SUPER_ADMIN_ORIGIN: z.string().default('http://localhost:5174'),
-  DEMO_PORTAL_ORIGIN: z.string().default('http://localhost:5175'),
   ALLOWED_ROOT_DOMAIN: z.string().default('nexorapos.lk'),
   CONTROL_DATABASE_URL: z.string().default(''),
   DEFAULT_TENANT_DATABASE_URL: z.string().default(''),

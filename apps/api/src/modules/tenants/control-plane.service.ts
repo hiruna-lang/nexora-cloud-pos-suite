@@ -612,13 +612,14 @@ export class ControlPlaneService {
       : `postgresql://nexora_${databaseRef}:PROVISION_PENDING@db-internal:5432/${databaseRef}`;
     const encryptedDbUri = this.crypto.encryptAtRest(targetDbUri);
 
-    const existingSub = await this.db.client.findUnique({
-      where: { subdomain: params.input.subdomain },
-    });
-    if (existingSub) {
+    const [existingSub, existingDemoSub] = await Promise.all([
+      this.db.client.findUnique({ where: { subdomain: params.input.subdomain } }),
+      this.db.demoAccount.findUnique({ where: { subdomain: params.input.subdomain } }),
+    ]);
+    if (existingSub || existingDemoSub) {
       throw new ConflictException({
         code: 'SUBDOMAIN_TAKEN',
-        message: `Subdomain "${params.input.subdomain}" is already assigned to another customer.`,
+        message: `Subdomain "${params.input.subdomain}" is already assigned to another workspace.`,
       });
     }
 
@@ -701,56 +702,18 @@ export class ControlPlaneService {
     });
 
     // Provision real Argon2id BUSINESS_OWNER login user into the tenant DB when connected
-    let tenantUserProvisioned = false;
     const ownerEmail = params.input.adminEmail.toLowerCase().trim();
-    if (this.poolManager && useLocalDevDb) {
-      const tenantDb = this.poolManager.getClient(databaseRef, targetDbUri);
-      const passwordHash = await this.crypto.hashSecret(params.input.adminPassword);
-      const cashierPinHash = await this.crypto.hashSecret(params.input.cashierPin);
-      const ownerRole = await tenantDb.role.upsert({
-        where: { code: ROLE_CODES.BUSINESS_OWNER },
-        update: {},
-        create: {
-          code: ROLE_CODES.BUSINESS_OWNER,
-          name: 'Business Owner',
-          permissions: [...DEFAULT_ROLE_PERMISSIONS[ROLE_CODES.BUSINESS_OWNER]],
-        },
-      });
-      const branches = await tenantDb.branch.findMany({ where: { isActive: true }, take: 10 });
-      const user = await tenantDb.user.upsert({
-        where: { email: ownerEmail },
-        update: {
-          fullName: params.input.adminFullName,
-          phone: params.input.contactPhone,
-          passwordHash,
-          cashierPinHash,
-          isActive: true,
-          failedAttempts: 0,
-          lockedUntil: null,
-        },
-        create: {
+    const tenantUserProvisioned = useLocalDevDb
+      ? await this.provisionOwnerUserInTenantDb({
+          databaseRef,
+          targetDbUri,
           email: ownerEmail,
           fullName: params.input.adminFullName,
           phone: params.input.contactPhone,
-          passwordHash,
-          cashierPinHash,
-          isActive: true,
-        },
-      });
-      await tenantDb.userRole.upsert({
-        where: { userId_roleId: { userId: user.id, roleId: ownerRole.id } },
-        update: {},
-        create: { userId: user.id, roleId: ownerRole.id },
-      });
-      for (const b of branches) {
-        await tenantDb.userBranch.upsert({
-          where: { userId_branchId: { userId: user.id, branchId: b.id } },
-          update: {},
-          create: { userId: user.id, branchId: b.id },
-        });
-      }
-      tenantUserProvisioned = true;
-    }
+          password: params.input.adminPassword,
+          cashierPin: params.input.cashierPin,
+        })
+      : false;
 
     const visiblePages = getVisibleNavigation(
       editionCode,
@@ -758,15 +721,18 @@ export class ControlPlaneService {
       DEFAULT_ROLE_PERMISSIONS[ROLE_CODES.BUSINESS_OWNER],
     ).map((n) => ({ label: n.label, path: n.path, group: n.group }));
 
+    const productionUrl = `https://${client.subdomain}.${env.ALLOWED_ROOT_DOMAIN}`;
     const workspaceUrl = useLocalDevDb
       ? `${env.POS_WEB_ORIGIN}/?client=${client.subdomain}`
-      : `https://${client.subdomain}.${env.ALLOWED_ROOT_DOMAIN}`;
+      : productionUrl;
 
     const { encryptedDbUri: _redacted, ...safeClient } = client;
     return serializeSafeJson({
       client: safeClient,
       credentials: {
         workspaceUrl,
+        productionUrl,
+        rootDomain: env.ALLOWED_ROOT_DOMAIN,
         loginEmail: ownerEmail,
         initialPassword: params.input.adminPassword,
         cashierPin: params.input.cashierPin,
@@ -776,6 +742,66 @@ export class ControlPlaneService {
       },
       warnings: validation.warnings,
     });
+  }
+
+  private async provisionOwnerUserInTenantDb(params: {
+    databaseRef: string;
+    targetDbUri: string;
+    email: string;
+    fullName: string;
+    phone: string;
+    password: string;
+    cashierPin: string;
+  }): Promise<boolean> {
+    if (!this.poolManager) {
+      return false;
+    }
+    const tenantDb = this.poolManager.getClient(params.databaseRef, params.targetDbUri);
+    const passwordHash = await this.crypto.hashSecret(params.password);
+    const cashierPinHash = await this.crypto.hashSecret(params.cashierPin);
+    const ownerRole = await tenantDb.role.upsert({
+      where: { code: ROLE_CODES.BUSINESS_OWNER },
+      update: {},
+      create: {
+        code: ROLE_CODES.BUSINESS_OWNER,
+        name: 'Business Owner',
+        permissions: [...DEFAULT_ROLE_PERMISSIONS[ROLE_CODES.BUSINESS_OWNER]],
+      },
+    });
+    const branches = await tenantDb.branch.findMany({ where: { isActive: true }, take: 10 });
+    const user = await tenantDb.user.upsert({
+      where: { email: params.email },
+      update: {
+        fullName: params.fullName,
+        phone: params.phone,
+        passwordHash,
+        cashierPinHash,
+        isActive: true,
+        failedAttempts: 0,
+        lockedUntil: null,
+      },
+      create: {
+        email: params.email,
+        fullName: params.fullName,
+        phone: params.phone,
+        passwordHash,
+        cashierPinHash,
+        isActive: true,
+      },
+    });
+    await tenantDb.userRole.upsert({
+      where: { userId_roleId: { userId: user.id, roleId: ownerRole.id } },
+      update: {},
+      create: { userId: user.id, roleId: ownerRole.id },
+    });
+    for (const b of branches) {
+      await tenantDb.userBranch.upsert({
+        where: { userId_branchId: { userId: user.id, branchId: b.id } },
+        update: {},
+        create: { userId: user.id, branchId: b.id },
+      });
+    }
+    return true;
   }
 
   async updateClientOnboarding(params: {
@@ -2054,8 +2080,9 @@ export class ControlPlaneService {
   // --- STEP 5: Isolated Private Trial Lifecycle & Clean Trial-to-Paid Conversion ---
 
   async createPrivateTrial(params: { input: CreatePrivateTrialInput; adminUserId: string }) {
+    const editionCode = params.input.productEditionCode as ProductEditionCode;
     const edition = await this.db.productEdition.findUnique({
-      where: { code: params.input.productEditionCode },
+      where: { code: editionCode },
     });
     if (!edition) {
       throw new NotFoundException({ code: 'EDITION_NOT_FOUND', message: 'Product edition not found' });
@@ -2065,11 +2092,44 @@ export class ControlPlaneService {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
       .slice(0, 24);
-    const subdomain = `trial-${slug || 'sandbox'}-${Date.now().toString().slice(-5)}`;
+    const subdomain =
+      params.input.subdomain?.trim().toLowerCase() ||
+      `demo-${slug || 'sandbox'}-${Date.now().toString().slice(-4)}`;
+
+    const [existingClientSub, existingDemoSub] = await Promise.all([
+      this.db.client.findUnique({ where: { subdomain } }),
+      this.db.demoAccount.findUnique({ where: { subdomain } }),
+    ]);
+    if (existingClientSub || existingDemoSub) {
+      throw new ConflictException({
+        code: 'SUBDOMAIN_TAKEN',
+        message: `Subdomain "${subdomain}" is already assigned to another workspace.`,
+      });
+    }
+
+    const enabledModules = params.input.enabledModules?.length
+      ? Array.from(new Set<string>([...ESSENTIAL_POS_MODULES, ...params.input.enabledModules]))
+      : edition.defaultModules;
+    const validation = validateModuleCombination({
+      editionCode,
+      environment: 'DEMO',
+      modules: enabledModules,
+    });
+    if (!validation.valid) {
+      throw new BadRequestException({
+        code: 'INVALID_MODULE_COMBINATION',
+        message: validation.errors.join(' '),
+      });
+    }
+
     const databaseRef = `demo_${subdomain.replace(/-/g, '_')}`;
     const rawInviteToken = this.crypto.generateOpaqueToken(24);
     const inviteTokenHash = this.crypto.sha256Hex(rawInviteToken);
     const expiresAt = new Date(Date.now() + params.input.durationDays * 24 * 60 * 60 * 1000);
+    const demoEmail = (params.input.demoEmail ?? params.input.contactEmail).toLowerCase().trim();
+    const demoPassword =
+      params.input.demoPassword ?? `Demo#${this.crypto.generateOpaqueToken(5).slice(0, 8)}!`;
+    const cashierPin = params.input.cashierPin ?? '1234';
 
     const demo = await this.db.$transaction(async (tx) => {
       const created = await tx.demoAccount.create({
@@ -2082,7 +2142,7 @@ export class ControlPlaneService {
           subdomain,
           databaseRef,
           isInstantSandbox: false,
-          enabledModules: edition.defaultModules,
+          enabledModules,
           inviteTokenHash,
           expiresAt,
           maxRecords: params.input.maxRecords,
@@ -2105,6 +2165,8 @@ export class ControlPlaneService {
           metadata: {
             subdomain,
             edition: edition.code,
+            demoEmail,
+            enabledModuleCount: enabledModules.length,
             durationDays: params.input.durationDays,
             maxRecords: params.input.maxRecords,
           },
@@ -2114,10 +2176,48 @@ export class ControlPlaneService {
     });
 
     const env = getEnv();
+    const demoDbUri = env.DEMO_TENANT_DATABASE_URL || env.DEFAULT_TENANT_DATABASE_URL;
+    const tenantUserProvisioned = demoDbUri
+      ? await this.provisionOwnerUserInTenantDb({
+          databaseRef,
+          targetDbUri: demoDbUri,
+          email: demoEmail,
+          fullName: params.input.contactName,
+          phone: params.input.contactPhone,
+          password: demoPassword,
+          cashierPin,
+        })
+      : false;
+
+    const productionUrl = `https://${subdomain}.${env.ALLOWED_ROOT_DOMAIN}`;
+    const workspaceUrl =
+      env.NODE_ENV !== 'production'
+        ? `${env.POS_WEB_ORIGIN}/?client=${subdomain}`
+        : productionUrl;
+
+    const visiblePages = getVisibleNavigation(
+      editionCode,
+      enabledModules as FeatureModuleCode[],
+      DEFAULT_ROLE_PERMISSIONS[ROLE_CODES.BUSINESS_OWNER],
+    ).map((n) => ({ label: n.label, path: n.path, group: n.group }));
+
     return serializeSafeJson({
       demoAccount: demo,
-      inviteUrl: `${env.DEMO_PORTAL_ORIGIN}/?trialToken=${rawInviteToken}`,
-      note: 'Save and send this single-use private trial link securely; the token hash is stored one-way.',
+      inviteUrl: `${env.POS_WEB_ORIGIN}/?trialToken=${rawInviteToken}&client=${subdomain}`,
+      credentials: {
+        workspaceUrl,
+        productionUrl,
+        rootDomain: env.ALLOWED_ROOT_DOMAIN,
+        loginEmail: demoEmail,
+        initialPassword: demoPassword,
+        cashierPin,
+        assignedRole: ROLE_CODES.BUSINESS_OWNER,
+        tenantUserProvisioned,
+        expiresAt: expiresAt.toISOString(),
+        visiblePages,
+      },
+      warnings: validation.warnings,
+      note: 'Share the direct Demo POS Login URL and temporary credentials securely; access locks automatically upon expiry or revocation.',
     });
   }
 
@@ -2178,8 +2278,11 @@ export class ControlPlaneService {
     input: ConvertTrialToClientInput;
     adminUserId: string;
   }) {
+    const env = getEnv();
+    const useLocalDevDb = env.NODE_ENV !== 'production' && Boolean(env.DEFAULT_TENANT_DATABASE_URL);
+
     // One transaction: a retry or double click can never create a second client.
-    const client = await this.db.$transaction(async (tx) => {
+    const result = await this.db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM demo_accounts WHERE id = ${params.demoId} FOR UPDATE`;
       const demo = await tx.demoAccount.findUnique({
         where: { id: params.demoId },
@@ -2189,7 +2292,7 @@ export class ControlPlaneService {
         const { encryptedDbUri: _redacted, ...existing } = await tx.client.findUniqueOrThrow({
           where: { id: demo.convertedClientId },
         });
-        return serializeSafeJson(existing);
+        return { client: serializeSafeJson(existing), demo };
       }
       if (!demo || demo.isInstantSandbox || (demo.status !== 'ACTIVE' && demo.status !== 'EXPIRED')) {
         throw new BadRequestException({
@@ -2214,7 +2317,27 @@ export class ControlPlaneService {
           setupFeeMinor: params.input.setupFeeMinor,
           annualFeeMinor: params.input.annualFeeMinor,
         },
-      })) as unknown as { id: string; referenceCode: string; databaseRef: string };
+      })) as unknown as { id: string; referenceCode: string; databaseRef: string; subdomain: string };
+
+      // Carry over the trial's approved enabled modules (without ever copying demo transactions)
+      // and wire the local dev DB URI when provisioning live credentials in development.
+      if (params.input.adminPassword || demo.enabledModules.length > 0) {
+        const isHealthcare = PRODUCT_REGISTRY[demo.productEdition.code as ProductEditionCode].requiresHealthcareBoundary;
+        await tx.client.update({
+          where: { id: converted.id },
+          data: {
+            enabledModules: demo.enabledModules,
+            ...(params.input.adminPassword && useLocalDevDb
+              ? {
+                  encryptedDbUri: this.crypto.encryptAtRest(env.DEFAULT_TENANT_DATABASE_URL!),
+                  status: isHealthcare ? 'TRIAL' : 'ACTIVE',
+                  onboardingStep: 13,
+                  installedAt: new Date(),
+                }
+              : {}),
+          },
+        });
+      }
 
       await tx.demoAccount.update({
         where: { id: demo.id },
@@ -2234,11 +2357,53 @@ export class ControlPlaneService {
           },
         },
       });
-      return converted;
+      return { client: converted, demo };
     });
 
+    let credentials:
+      | {
+          workspaceUrl: string;
+          productionUrl: string;
+          rootDomain: string;
+          loginEmail: string;
+          initialPassword: string;
+          cashierPin: string;
+          tenantUserProvisioned: boolean;
+        }
+      | undefined;
+
+    if (params.input.adminPassword) {
+      const loginEmail = (params.input.adminEmail ?? result.demo.contactEmail).toLowerCase().trim();
+      const cashierPin = params.input.cashierPin ?? '1234';
+      const clientObj = result.client as { databaseRef: string; subdomain: string };
+      const tenantUserProvisioned = useLocalDevDb
+        ? await this.provisionOwnerUserInTenantDb({
+            databaseRef: clientObj.databaseRef,
+            targetDbUri: env.DEFAULT_TENANT_DATABASE_URL!,
+            email: loginEmail,
+            fullName: result.demo.contactName,
+            phone: result.demo.contactPhone,
+            password: params.input.adminPassword,
+            cashierPin,
+          })
+        : false;
+      const productionUrl = `https://${clientObj.subdomain}.${env.ALLOWED_ROOT_DOMAIN}`;
+      credentials = {
+        workspaceUrl: useLocalDevDb
+          ? `${env.POS_WEB_ORIGIN}/?client=${clientObj.subdomain}`
+          : productionUrl,
+        productionUrl,
+        rootDomain: env.ALLOWED_ROOT_DOMAIN,
+        loginEmail,
+        initialPassword: params.input.adminPassword,
+        cashierPin,
+        tenantUserProvisioned,
+      };
+    }
+
     return serializeSafeJson({
-      convertedClient: client,
+      convertedClient: result.client,
+      ...(credentials ? { credentials } : {}),
       demoTransactionsCopied: false,
       note: 'Production client created with a clean isolated database reference; demo sandbox transactions are never copied into production.',
     });

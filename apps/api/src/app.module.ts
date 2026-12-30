@@ -11,7 +11,6 @@ import { TenantResolutionGuard } from './common/guards/tenant-resolution.guard';
 import { AuthModule } from './modules/authentication/auth.module';
 import { BranchesModule } from './modules/branches/branches.module';
 import { CustomersModule } from './modules/customers/customers.module';
-import { DemoAccountsModule } from './modules/demo-accounts/demo-accounts.module';
 import { ExpensesModule } from './modules/expenses/expenses.module';
 import { HealthModule } from './modules/health/health.module';
 import { AutoPartsModule } from './modules/industries/auto-parts/auto-parts.module';
@@ -66,7 +65,6 @@ const env = getEnv();
     PrintingModule,
     UsersModule,
     TenantsModule,
-    DemoAccountsModule,
     RestaurantModule,
     RetailModule,
     FashionModule,

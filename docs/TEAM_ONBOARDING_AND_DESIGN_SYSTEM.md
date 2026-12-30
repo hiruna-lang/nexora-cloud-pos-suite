@@ -28,9 +28,8 @@ Nexora Cloud POS Suite is **one centralized modular-monolith monorepo** (`pnpm` 
    - `13` Bookshop POS (`bookshop`)
    - `14` Cosmetics POS (`cosmetics`)
    - `15` Clinic & Dispensary (`clinic` — *isolated healthcare boundary, gated on SLMC/NMRA/PDPA sign-off*)
-2. **Nexora Super Admin Control Centre** (`apps/super-admin`) — Internal SaaS control plane (clients, 13-step onboarding, subscriptions, invoices, backups, deployments, zero-backdoor support grants).
-3. **Public POS Demo Portal** (`apps/demo-portal`) — Public product catalog, private trial requests, and sandbox launcher.
-4. **Local Loopback ESC/POS Print Bridge** (`apps/print-bridge`) — `127.0.0.1:9100` hardware print service.
+2. **Nexora Super Admin Control Centre** (`apps/super-admin`) — Internal SaaS control plane (15-product builder, Paid Client & Temporary Demo subdomain + login provisioning, subscriptions, invoices, backups, deployments, zero-backdoor support grants).
+3. **Local Loopback ESC/POS Print Bridge** (`apps/print-bridge`) — `127.0.0.1:9100` hardware print service.
 
 ---
 
@@ -94,7 +93,6 @@ Always import shared primitives from `@nexora/ui` (`packages/ui/src/index.tsx`):
 | --- | --- | --- |
 | **Commercial POS Web** (all 15 editions via `?edition=<code>&mode=demo`) | `http://localhost:5173` | *(Use your local `SEED_DEMO_EMAIL` / `SEED_DEMO_PASSWORD` from `.env`, default PIN `1234`)* |
 | **Super Admin Control Centre** | `http://localhost:5174` | *(Use your local `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` from `.env`)* |
-| **Public POS Demo Portal** | `http://localhost:5175` | Public (no login) |
 | **NestJS API & Swagger Docs** | `http://localhost:4000/api/docs` | Health: `/api/v1/health` |
 | **Local ESC/POS Print Bridge** | `http://127.0.0.1:9100/health` | Loopback only |
 | **Docker PostgreSQL 16** | Control `:5432` / Tenant `:5433` | Prisma Studio: `:5556` (Control) / `:5555` (Tenant) |

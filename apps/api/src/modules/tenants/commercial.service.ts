@@ -769,7 +769,7 @@ export class CommercialService {
           include: { subscription: { include: { invoices: true } } },
         }),
       };
-    });
+    }, { maxWait: 10_000, timeout: 15_000 });
     return serializeSafeJson(result);
   }
 

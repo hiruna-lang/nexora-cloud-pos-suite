@@ -53,7 +53,6 @@ async function bootstrap(): Promise<void> {
   const allowedOrigins = new Set([
     env.POS_WEB_ORIGIN,
     env.SUPER_ADMIN_ORIGIN,
-    env.DEMO_PORTAL_ORIGIN,
   ]);
   const rootDomainSuffix = `.${env.ALLOWED_ROOT_DOMAIN.toLowerCase()}`;
 
@@ -100,7 +99,7 @@ async function bootstrap(): Promise<void> {
     const swaggerConfig = new DocumentBuilder()
       .setTitle('Nexora Cloud POS Suite API')
       .setDescription(
-        'Modular monolith REST API for Nexora Digital Solutions (15 POS Editions, Super Admin Control Plane, and Public Demo Portal).',
+        'Modular monolith REST API for Nexora Digital Solutions (15 POS Editions and Super Admin Control Plane).',
       )
       .setVersion(env.APP_VERSION)
       .addCookieAuth('nexora_session')

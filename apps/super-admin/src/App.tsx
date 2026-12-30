@@ -60,6 +60,10 @@ import {
   SupportTicketsAndGrantsSection,
 } from './components/OpsAndSupportSection';
 import { ProductWorkspaceBuilderModal } from './components/ProductWorkspaceBuilderModal';
+import {
+  ProductsDashboardSection,
+  type AdminProductEdition,
+} from './components/ProductsDashboardSection';
 import { adminFetch, API_BASE } from './lib/adminApi';
 
 const POS_WEB_ORIGIN =
@@ -85,21 +89,7 @@ type SectionKey =
   | 'support'
   | 'security';
 
-interface DbProductEdition {
-  id: string;
-  code: string;
-  displayOrder: number;
-  name: string;
-  category: string;
-  shortDescription: string;
-  readinessStatus: 'PLANNED' | 'IN_DEVELOPMENT' | 'TESTING' | 'AVAILABLE';
-  demoPublished: boolean;
-  requiresHealthcareBoundary: boolean;
-  setupFeeMinor: number;
-  annualFeeMinor: number;
-  supportedVersion: string;
-  _count: { clients: number; demoAccounts: number };
-}
+type DbProductEdition = AdminProductEdition;
 
 function SuperAdminConsole(): React.JSX.Element {
   const qc = useQueryClient();
@@ -605,89 +595,20 @@ function SuperAdminConsole(): React.JSX.Element {
 
         {section === 'products' ? (
           <>
-            <h1 className="text-base font-bold text-slate-900">POS Product Editions Registry (Live Database)</h1>
-            <Alert tone="info">
-              Commercial Readiness Gate: The server enforces that public demonstrations cannot be
-              published until a product reaches AVAILABLE status after full QA verification.
-            </Alert>
-            <DataTable>
-              <thead className="bg-slate-50 border-b text-xs text-slate-600">
-                <tr>
-                  <th className="px-3 py-2">#</th>
-                  <th className="px-3 py-2">Product</th>
-                  <th className="px-3 py-2">Boundary</th>
-                  <th className="px-3 py-2">Readiness</th>
-                  <th className="px-3 py-2 text-right">Setup / Annual</th>
-                  <th className="px-3 py-2">Demo</th>
-                  <th className="px-3 py-2 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y text-xs">
-                {(productsQuery.data ?? []).map((p) => (
-                  <tr key={p.id}>
-                    <td className="px-3 py-2 tabular-nums">{String(p.displayOrder).padStart(2, '0')}</td>
-                    <td className="px-3 py-2 font-semibold">
-                      <button
-                        type="button"
-                        className="text-left text-blue-700 hover:underline font-semibold"
-                        onClick={() => setBuildingProduct(p)}
-                      >
-                        {p.name}
-                      </button>
-                      <div className="text-[11px] font-normal text-slate-500">{p.category}</div>
-                    </td>
-                    <td className="px-3 py-2">
-                      <Badge tone={p.requiresHealthcareBoundary ? 'danger' : 'neutral'}>
-                        {p.requiresHealthcareBoundary ? 'HEALTHCARE' : 'COMMERCIAL'}
-                      </Badge>
-                    </td>
-                    <td className="px-3 py-2">
-                      <Badge
-                        tone={
-                          p.readinessStatus === 'AVAILABLE'
-                            ? 'success'
-                            : p.readinessStatus === 'TESTING'
-                              ? 'info'
-                              : 'neutral'
-                        }
-                      >
-                        {p.readinessStatus}
-                      </Badge>
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {formatCurrencyMinor(p.setupFeeMinor, 'LKR')} /{' '}
-                      {formatCurrencyMinor(p.annualFeeMinor, 'LKR')}
-                    </td>
-                    <td className="px-3 py-2">{p.demoPublished ? 'Published' : 'Private'}</td>
-                    <td className="px-3 py-2 text-right space-x-1 whitespace-nowrap">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => setBuildingProduct(p)}
-                      >
-                        Build POS &amp; Login
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setEditingProduct(p);
-                          setProdEditForm({
-                            readinessStatus: p.readinessStatus,
-                            demoPublished: p.demoPublished,
-                            setupMajor: (p.setupFeeMinor / 100).toFixed(2),
-                            annualMajor: (p.annualFeeMinor / 100).toFixed(2),
-                            supportedVersion: p.supportedVersion,
-                          });
-                        }}
-                      >
-                        Readiness &amp; Pricing
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </DataTable>
+            <ProductsDashboardSection
+              products={productsQuery.data ?? []}
+              onBuildProduct={(p) => setBuildingProduct(p)}
+              onEditProduct={(p) => {
+                setEditingProduct(p);
+                setProdEditForm({
+                  readinessStatus: p.readinessStatus,
+                  demoPublished: p.demoPublished,
+                  setupMajor: (p.setupFeeMinor / 100).toFixed(2),
+                  annualMajor: (p.annualFeeMinor / 100).toFixed(2),
+                  supportedVersion: p.supportedVersion,
+                });
+              }}
+            />
             <ModuleRegistryAndReadinessSection />
           </>
         ) : null}

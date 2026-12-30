@@ -1,7 +1,6 @@
 import { ControlPrismaClient } from '@nexora/db-control';
 import type { ControlPrismaService } from '../common/prisma/control-prisma.service';
 import { CryptoService } from '../common/crypto/crypto.service';
-import { DemoPortalController } from '../modules/demo-accounts/demo-portal.controller';
 import {
   addBillingPeriod,
   CommercialService,
@@ -275,21 +274,7 @@ describeLive('Live commercial lifecycle (SA-09 to SA-17)', () => {
     expect(overview.billing.outstandingMinor).toBe(after.outstandingMinor);
   });
 
-  it('deduplicates lead retries and converts a trial once under concurrency', async () => {
-    const portal = new DemoPortalController(prisma, crypto, service);
-    const request = () =>
-      portal.requestTrial({
-        businessName: `Lead ${run}`,
-        contactName: 'Lead Person',
-        contactEmail: `lead-${run}@example.lk`,
-        contactPhone: '0771234567',
-        productEditionCode: 'retail',
-        durationDays: 7,
-        marketingOptIn: false,
-      } as Parameters<typeof portal.requestTrial>[0]);
-    const [a, b] = await Promise.all([request(), request()]);
-    expect(a.requestId).toBe(b.requestId);
-
+  it('converts a trial once under concurrency without leaking encryptedDbUri', async () => {
     const trial = (await control.createPrivateTrial({
       adminUserId,
       input: {
